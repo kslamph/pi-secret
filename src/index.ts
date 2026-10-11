@@ -19,7 +19,7 @@ import { RECEIPT_TYPE, buildReceiptComponent, type Receipt, type ReceiptItem } f
 import { fingerprint } from "./refs.ts";
 import { isEnabled, isDeclined, declineValue, resetDeclined } from "./state.ts";
 import { registerCommands } from "./commands.ts";
-import { withPiSecretOffPrompt, withPiSecretPrompt } from "./prompt.ts";
+import { buildToolResultNote, withPiSecretOffPrompt, withPiSecretPrompt } from "./prompt.ts";
 
 export const VERSION = "0.5.0";
 
@@ -340,6 +340,11 @@ export default function piSecret(pi: ExtensionAPI): void {
     // pi writes an UNSCRUBBED snapshot when bash truncates, and hands the model a
     // path to read it from — rewrite or drop it before the result is persisted.
     scrubOutputSnapshot(out.details ?? event.details, v, adopt);
+    // The agent's copy of what happened. Notifications never reach the model, so without
+    // this the result is handed over rewritten with no explanation of what it now says.
+    // Trailing, one block, and only when something actually changed.
+    const note = buildToolResultNote(out.hits, out.skippedBinary, adopted);
+    if (note) out.content = [...out.content, { type: "text", text: note }];
     // After the scrub, so a credential adopted from this read already has a vault entry.
     if (enabled) try {
       recordReadOrigins(

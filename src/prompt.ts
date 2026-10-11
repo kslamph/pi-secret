@@ -24,8 +24,10 @@ How you use a credential
 - If a credential you need is not listed, ask the user to run /sec add NAME. Never ask them to paste a secret into the chat. If they paste one anyway, pi-secret captures it and you see a ref.
 
 What you will see in output
-- Any credential that appears in tool output (a .env file, env, a CLI that prints a token, an error page) is replaced by a ref before you see it, e.g. AWS_SECRET_ACCESS_KEY={{sec:aws_secret_access_key}}. The value is stored for this session (sec_list marks it "seen in tool output"), and the ref works exactly like the value.
-- A ref in output is pi-secret's doing, not the file's real content. Do not report it as a broken config, and do not "fix" it.
+- Tool output may be REWRITTEN before you see it: a credential-shaped span becomes a ref. When the value was strong enough to store, that ref works exactly like the value and sec_list marks it "seen in tool output"; when it was not (short, single-class or low-entropy), the span is replaced by the generic marker and there is nothing behind it.
+- A ref in output is pi-secret's doing, not the file's real content: the file on disk is unchanged. Do not report it as a broken config, and do not "fix" it.
+- Most masks on code and vendor documentation are FALSE POSITIVES — identifiers, type annotations and example values are credential-shaped by accident. A mask is not proof that a secret was there.
+- A rewritten result ends with a one-line [pi-secret] note saying what changed and which refs are now usable. That note is information about the result, not file content, and it is the authoritative account of what happened.
 - {{sec:redacted}} is the only ref with nothing behind it. If you need that credential, ask the user to run /sec add NAME.
 - Never try to recover a value: no od, xxd, base64, rev, cut, sed or character slicing of a credential. That bypasses the protection and leaks the value, which is the one thing pi-secret exists to prevent.
 - Images and other binary output are not scrubbed, so do not screenshot or open images that show credentials.
@@ -62,6 +64,9 @@ export function withPiSecretPrompt(systemPrompt: string): string {
 
 /** The ref syntax, assembled so this file never contains a live ref to be expanded. */
 const REF_SYNTAX = "{{" + "sec:NAME}}";
+const GENERIC_SYNTAX = "{{" + "sec:redacted}}";
+/** The prefix the model is told to recognise. Stable: it is a contract, not cosmetics. */
+export const NOTE_TAG = "pi-secret";
 
 /**
  * The model-facing note while `/sec off` is in effect.
@@ -89,4 +94,50 @@ Its output filter is still running. Credential-shaped text in tool output can st
 export function withPiSecretOffPrompt(systemPrompt: string): string {
   if (systemPrompt.includes("<pi_secret_off>")) return systemPrompt;
   return `${systemPrompt}\n\n${PI_SECRET_OFF_PROMPT}`;
+}
+
+/**
+ * The trailing note appended to a tool result that was rewritten.
+ *
+ * The model reads tool results; a UI notification never reaches it. That is why this
+ * exists at all: the mask count the user sees is invisible to the agent, so without a note
+ * in the result the agent is handed refs it was never told about — the failure the owner
+ * named as "the agent must know what happened and how to handle it".
+ *
+ * Rules, each one learned:
+ *  - ONE block, appended, never a header. A header collides with the first line of output,
+ *    which is load-bearing for a shebang, YAML front matter or a prompt.
+ *  - Silent when nothing changed (`hits === 0 && skippedBinary === 0`). A note on every
+ *    result is noise, and noise is what teaches a reader to skip the signal.
+ *  - Names and counts only, never a value or any part of one.
+ *  - It must say what became USABLE. That is the part that saves the agent from trying to
+ *    recover a redacted value with od/xxd/slicing, which is a leak, not a workaround.
+ *  - It must admit that a mask is often a false positive. Measured 2026-10-11: 10 hits and
+ *    0 credentials in this project's own source. Without that sentence the agent reports a
+ *    perfectly good source file as broken, which is the "must never disrupt the agent" rule.
+ *  - Binary payloads are named too. "Checked and found nothing" and "could not look" look
+ *    identical from the outside, and only one of them is true.
+ */
+export function buildToolResultNote(hits: number, skippedBinary: number, usableNames: string[]): string | undefined {
+  if (hits === 0 && skippedBinary === 0) return undefined;
+  const parts: string[] = [];
+  if (hits > 0) {
+    const usable = usableNames.length ? ` now usable: ${usableNames.map((n) => `sec:${n}`).join(", ")}` : "";
+    parts.push(
+      `This output was modified before you saw it: ${hits} credential-shaped span(s) replaced with ` +
+        `ref(s)${usable}. A ref with a plain name works as the value; ` +
+        `${GENERIC_SYNTAX} is the marker for a span that was masked WITHOUT being stored, so there is nothing behind it.`,
+    );
+  }
+  if (skippedBinary > 0) {
+    parts.push(
+      `${skippedBinary} binary payload(s) passed through unfiltered: image and other binary content is never filtered, ` +
+        `so a credential visible inside a screenshot still reaches the provider.`,
+    );
+  }
+  parts.push(
+    "Never try to recover a masked value (no od, xxd, base64, rev, cut or slicing — that is a leak, not a workaround). " +
+      "Masks are often false positives on code and documentation, and the file on disk is unchanged.",
+  );
+  return `[${NOTE_TAG}] ${parts.join(" ")}`;
 }
