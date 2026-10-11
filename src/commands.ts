@@ -64,7 +64,10 @@ export function registerCommands(pi: ExtensionAPI): void {
  */
 async function confirmClearAll(ctx: ExtensionCommandContext, vault: Vault): Promise<boolean> {
   if (!ctx.hasUI || vault.size() === 0) return true;
-  return ctx.ui.confirm("Disable pi-secret", "CLEAN ALL KEYS, and disable SEC?");
+  return ctx.ui.confirm(
+    "Disable pi-secret",
+    "CLEAN ALL KEYS, and disable SEC?\n\nMasking of tool output stays on — it is a filter, not a capability, and it is what keeps credentials off the provider.",
+  );
 }
 
 export async function runSecCommand(
@@ -184,7 +187,8 @@ export async function runSecCommand(
       dropActiveVault();
       ctx.ui.notify(
         "pi-secret disabled for this session — refs will not expand, and this session's values were cleared. " +
-          "Add them again with /sec add if you need them back.",
+          "Add them again with /sec add if you need them back. " +
+          "Masking of tool output still runs: it is a filter, not a capability, and it is what keeps credentials off the endpoint.",
         "warning",
       );
       return;
@@ -243,7 +247,10 @@ export async function runSecMenu(ctx: ExtensionCommandContext, vault: Vault): Pr
         if (!(await confirmClearAll(ctx, vault))) continue;
         setEnabled(false);
         dropActiveVault();
-        ctx.ui.notify("pi-secret disabled and this session's values were cleared", "warning");
+        ctx.ui.notify(
+          "pi-secret disabled and this session's values were cleared. Masking of tool output still runs.",
+          "warning",
+        );
       } else {
         setEnabled(true);
         // Re-enabling never restores values: /sec off cleared them, and silently bringing

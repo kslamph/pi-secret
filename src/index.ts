@@ -19,7 +19,7 @@ import { RECEIPT_TYPE, buildReceiptComponent, type Receipt, type ReceiptItem } f
 import { fingerprint } from "./refs.ts";
 import { isEnabled, isDeclined, declineValue, resetDeclined } from "./state.ts";
 import { registerCommands } from "./commands.ts";
-import { withPiSecretPrompt } from "./prompt.ts";
+import { withPiSecretOffPrompt, withPiSecretPrompt } from "./prompt.ts";
 
 export const VERSION = "0.5.0";
 
@@ -251,12 +251,21 @@ export default function piSecret(pi: ExtensionAPI): void {
   });
 
   /**
-   * The model's guide to pi-secret (src/prompt.ts, spec §12k). Only while on: with /sec off
-   * nothing is substituted or masked, and a prompt describing refs would be false.
+   * The model's guide to pi-secret (src/prompt.ts, spec §12k).
+   *
+   * A different, shorter note while the switch is off — because the output filter KEEPS
+   * running then. The switch turns off capabilities (capture, expansion, the vault);
+   * masking stays, since un-masking would put a credential on the wire. That split is
+   * invisible from the result itself, so skipping the prompt here handed the model
+   * rewritten output with no idea who rewrote it, which read as a broken switch rather
+   * than a deliberate one.
    */
   pi.on("before_agent_start", async (event) => {
-    if (!isEnabled()) return undefined;
-    return { systemPrompt: withPiSecretPrompt(event.systemPrompt) };
+    return {
+      systemPrompt: isEnabled()
+        ? withPiSecretPrompt(event.systemPrompt)
+        : withPiSecretOffPrompt(event.systemPrompt),
+    };
   });
 
   pi.on("input", async (event, ctx) => {
@@ -345,8 +354,17 @@ export default function piSecret(pi: ExtensionAPI): void {
       // Never interpolate event.input here: it carries EXPANDED args with real values.
       // Names only, and the user sees them: an adopted credential is the one vault entry
       // nobody typed, so it is announced rather than appearing silently in /sec list.
+      //
+      // Two honesty rules, both measured on 2026-10-11. (1) A count is not evidence of a
+      // secret: reading this project's own source produced 10 hits and not one credential,
+      // so the number is described as what it counted. (2) With the switch off the filter
+      // is still running, which looks exactly like a switch that ignored `/sec off`.
       const stored = adopted.length ? ` — stored as ${adopted.map((n) => `sec:${n}`).join(", ")} for this session` : "";
-      ctx.ui.notify(`pi-secret masked ${out.hits} secret occurrence(s) in ${event.toolName} output${stored}`, "info");
+      const state = enabled ? "" : " — pi-secret is OFF; this filter stays on, it is what keeps values off the endpoint";
+      ctx.ui.notify(
+        `pi-secret masked ${out.hits} credential-shaped span(s) in ${event.toolName} output${stored}${state}`,
+        "info",
+      );
     }
     if (adopted.length && ctx.hasUI) ctx.ui.setStatus("pi-secret", `sec: ${v.size()} active`);
     // A screenshot cannot be scrubbed — masking base64 corrupts the image and the

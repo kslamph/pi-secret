@@ -397,14 +397,26 @@ describe("pi-secret wiring", () => {
     }
   });
 
-  it("appends the <pi_secret> guide to the system prompt only while on", async () => {
+  // The premise of the previous version of this test was false: it asserted that nothing
+  // is injected while off, because the switch was documented as turning off masking too.
+  // It does not (masking is a filter — see the B1 note), so the model was getting
+  // rewritten output with no explanation. Off gets its own, shorter note.
+  it("appends a shorter note while off, and the full guide while on", async () => {
     const h = harness();
     piSecret(h.pi);
     const on = (await h.fire("before_agent_start", { prompt: "hi", systemPrompt: "BASE" }, ctx)) as { systemPrompt: string };
     expect(on.systemPrompt).toMatch(/^BASE\n\n<pi_secret>/);
     setEnabled(false);
     try {
-      expect(await h.fire("before_agent_start", { prompt: "hi", systemPrompt: "BASE" }, ctx)).toBeUndefined();
+      const off = (await h.fire("before_agent_start", { prompt: "hi", systemPrompt: "BASE" }, ctx)) as
+        | { systemPrompt: string }
+        | undefined;
+      expect(off?.systemPrompt).toMatch(/^BASE\n\n<pi_secret_off>/);
+      // It must say the filter is still running, or the model cannot tell a redaction
+      // from the file's real content.
+      expect(off?.systemPrompt).toMatch(/filter is still running/i);
+      // ...and that a ref is inert now, which is the other half of what off means.
+      expect(off?.systemPrompt).toMatch(/NOT expand/);
     } finally {
       setEnabled(true);
     }

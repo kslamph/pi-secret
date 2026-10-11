@@ -129,6 +129,14 @@ The argument form works everywhere, including headless sessions:
 | `/sec rename <old> <new>` | Rename, or `/sec remove <name>` to forget it. |
 | `/sec restore <name>` | Copy the value to the clipboard. |
 | `/sec off` / `/sec on` | Stop or resume. `off` clears this session's values, after a confirmation. |
+| `--sec-file-reads=false` | The one switch that stops masking of file reads (`read`, `grep`, `find`, `ls`). |
+
+`/sec off` turns off **capabilities** — capture, ref expansion, the vault — and deliberately leaves
+the **output filter** on: masking is a filter, not a capability, and un-masking would put a
+credential on the wire. So with the switch off, `{{sec:…}}` refs in tool output may still be
+mangled where a value looked credential-shaped; they are redacted markers with nothing behind them,
+because the vault was cleared. `off` says so when it happens, and the model gets a shortened guide
+that says the same. `--sec-file-reads=false` turns off masking for file reads only. |
 
 ## How it works
 
