@@ -89,21 +89,18 @@ export const NOTE_TAG = "pi-secret";
  *  - Binary payloads are named too. "Checked and found nothing" and "could not look" look
  *    identical from the outside, and only one of them is true.
  */
-export function buildToolResultNote(hits: number, skippedBinary: number, usableNames: string[]): string | undefined {
-  if (hits === 0 && skippedBinary === 0) return undefined;
+export function buildToolResultNote(hits: number, usableNames: string[]): string | undefined {
+  // The note reports what was MODIFIED, so an untouched result has nothing to report. A binary
+  // payload that passed through byte-identical is not a modification, and saying so on every
+  // screenshot is the noise the owner removed on 2026-10-11.
+  if (hits === 0) return undefined;
   const parts: string[] = [];
-  if (hits > 0) {
+  {
     const usable = usableNames.length ? ` now usable: ${usableNames.map((n) => `sec:${n}`).join(", ")}` : "";
     parts.push(
       `This output was modified before you saw it: ${hits} credential-shaped span(s) replaced with ` +
         `ref(s)${usable}. A ref with a plain name works as the value; ` +
         `${GENERIC_SYNTAX} is the marker for a span that was masked WITHOUT being stored, so there is nothing behind it.`,
-    );
-  }
-  if (skippedBinary > 0) {
-    parts.push(
-      `${skippedBinary} binary payload(s) passed through unfiltered: image and other binary content is never filtered, ` +
-        `so a credential visible inside a screenshot still reaches the provider.`,
     );
   }
   parts.push(

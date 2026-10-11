@@ -345,7 +345,7 @@ export default function piSecret(pi: ExtensionAPI): void {
     // The agent's copy of what happened. Notifications never reach the model, so without
     // this the result is handed over rewritten with no explanation of what it now says.
     // Trailing, one block, and only when something actually changed.
-    const note = buildToolResultNote(out.hits, out.skippedBinary, adopted);
+    const note = buildToolResultNote(out.hits, adopted);
     if (note) out.content = [...out.content, { type: "text", text: note }];
     // After the scrub, so a credential adopted from this read already has a vault entry.
     try {
@@ -373,17 +373,17 @@ export default function piSecret(pi: ExtensionAPI): void {
       );
     }
     if (adopted.length && ctx.hasUI) ctx.ui.setStatus("pi-secret", `sec: ${v.size()} active`);
-    // A screenshot cannot be scrubbed — masking base64 corrupts the image and the
-    // provider rejects the request — so image and other binary payloads pass through
-    // byte-identical. Saying so is the whole point: a silent pass-through reads as
-    // "checked, found nothing", and this is the one case where that is false.
-    if (out.skippedBinary && ctx.hasUI) {
-      ctx.ui.notify(
-        `pi-secret left ${out.skippedBinary} binary payload(s) in ${event.toolName} unscrubbed — ` +
-          "image/audio content is never filtered, so a secret visible inside a screenshot still reaches the provider",
-        "info",
-      );
-    }
+    // NOTHING is said about a binary payload. It is not rewritten (masking base64 corrupts
+    // the image and the provider rejects the request — the 2026-10-10 and 2026-10-11 400s), and
+    // this line used to announce every pass-through. Owner verdict, 2026-10-11: debug
+    // information, not a warning; silence it.
+    //
+    // The reasoning it replaces was "a silent pass-through reads as checked-and-found-nothing,
+    // and this is the one case where that is false" — which is true, and is already answered
+    // once in the system prompt ("images are never filtered, do not screenshot images that show
+    // credentials"). Repeating it on every screenshot is how a reader learns to ignore the
+    // messages that matter. `scrubToolResult` still reports `skippedBinary` for tests and
+    // diagnostics; nothing user-facing consumes it.
     // Returned unconditionally, including when hits === 0: this hook is the primary
     // guarantee (it runs before the result message is built and persisted), so the
     // caller must never be left deciding what to do with unsanitised text.

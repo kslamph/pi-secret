@@ -431,9 +431,13 @@ export interface ScrubOutcome {
   details?: unknown;
   hits: number;
   /**
-   * Binary payloads left untouched (image/audio blocks, long base64 runs). Counted so
-   * the caller can tell the user, because "nothing was masked" and "we could not mask
-   * a screenshot" look identical from the outside — and only one of them is true.
+   * Binary payloads left untouched (image/audio blocks, long base64 runs).
+   *
+   * Reported for tests and diagnostics only. It WAS announced to the user on every image read,
+   * on the reasoning that "nothing was masked" and "we could not mask a screenshot" look
+   * identical from the outside; the owner's verdict on 2026-10-11 was that it is debug information
+   * rather than a warning, so nothing user-facing consumes this any more. The rule it stated —
+   * images are never filtered — lives in the system prompt instead, said once.
    */
   skippedBinary: number;
 }

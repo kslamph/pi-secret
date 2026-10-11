@@ -192,8 +192,9 @@ For a hostile endpoint the answer is a sandbox boundary with egress substitution
 1. **Image and other binary content is never filtered.** pi hands the model a screenshot as base64;
    rewriting that string is not masking, it is corruption, and a corrupted image is rejected by the
    provider (`400 invalid_request` — measured 2026-10-10, where an AWS-key shape matched inside the
-   base64 and took the next request down with it). So binary payloads pass through byte-identical and
-   pi-secret says so when it happens. **A secret visible inside a screenshot still reaches the
+   base64 and took the next request down with it). So binary payloads pass through byte-identical, and
+   pi-secret does not announce it on every image read — you are told once, here and in the model's
+   guide, rather than once per screenshot. **A secret visible inside a screenshot still reaches the
    provider**, because redacting pixels needs OCR and this layer has none. Masking the prose around
    an image still works.
 2. **Transformed secrets can escape masking.** `base64 | cut` in combination, hashing, or a slice

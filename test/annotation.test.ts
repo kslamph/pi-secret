@@ -20,9 +20,11 @@ import { Vault } from "../src/vault.ts";
  *  - exactly one trailing note per result that changed, never a header (shebangs, YAML
  *    front matter, a prompt whose first line matters);
  *  - nothing at all when nothing changed, because a note on every result is noise;
- *  - the note names what was replaced, what is now USABLE (that is what the agent needs:
+ *  - the note names what was replaced and what is now USABLE (that is what the agent needs:
  *    "use sec:aws_secret_access_key in your next command" instead of seven thinking blocks
- *    of od/xxd), and that a binary payload was passed through unfiltered;
+ *    of od/xxd);
+ *  - it says NOTHING about a binary payload: one passed through byte-identical is not a
+ *    modification, and announcing it on every screenshot was noise (owner, 2026-10-11);
  *  - the note is idempotent under a later scrub pass, or the second pass would rewrite the
  *    refs inside it and the model would see the note change between turns.
  */
@@ -116,7 +118,11 @@ describe("the agent is told what happened to its tool output", () => {
     setActiveScopeKey(undefined);
   });
 
-  it("reports a binary payload passed through unfiltered", async () => {
+  // Reversed by the owner's ruling of 2026-10-11: a binary payload that passed through
+  // byte-identical was announced in the note on every image read. It is not modified, so the
+  // note — which is about modifications — has nothing to say about it. The full case, including
+  // the prose beside an image, is in test/binary-payload-quiet.test.ts.
+  it("says nothing about a binary payload, because nothing about it changed", async () => {
     setActiveScopeKey("/tmp/annotation-3");
     dropSessionVault("/tmp/annotation-3");
     const h = harness();
@@ -131,10 +137,11 @@ describe("the agent is told what happened to its tool output", () => {
         content: [{ type: "image", data, mimeType: "image/png" }],
       },
       ctx,
-    )) as { content: unknown[] };
-    const note = (out.content as Array<{ text: string }>).map((b) => b.text ?? "").join("\n");
-    expect(note).toMatch(/1 binary payload/i);
-    expect(note).toMatch(/not filtered|unfiltered|never filtered/i);
+    )) as { content: unknown[] } | undefined;
+    expect(JSON.stringify(out)).not.toMatch(/binary payload/i);
+    expect(JSON.stringify(out)).not.toContain(NOTE);
+    // ...and the bytes are still exactly what arrived.
+    expect((out?.content[0] as Record<string, string>).data).toBe(data);
     setActiveScopeKey(undefined);
   });
 
