@@ -566,6 +566,34 @@ function isOpaque(n: unknown): boolean {
 const BINARY_PAYLOAD_MIN = 2048;
 const BASE64_RUN = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
+/**
+ * A `data:` URL carrying base64 — the shape every LLM adapter uses for an image on the way
+ * out, and the shape the two rules below both MISS.
+ *
+ * The structural rule keys on a field named `data`, which is pi's own image block
+ * ({type:"image", data, mimeType}) — what the `context` and `tool_result` hooks carry. But
+ * the last hook, the one that sees the request BODY pi-ai hands the LLM, gets the image
+ * only after the adapter has rewritten it:
+ *
+ *   openai-completions / chat  {type:"image_url",  image_url:{url:`data:${mime};base64,${data}`}}
+ *   responses api             {type:"input_image", image_url:`data:${mime};base64,${data}`}
+ *   mistral / openrouter      {type:"image_url",  imageUrl:`data:${mime};base64,${data}`}
+ *   anthropic url source      {type:"image",      source:{url:`data:${mime};base64,${data}`}}
+ *
+ * A different key every time, and the content backstop cannot see it either: the string
+ * starts with `data:image/png;base64,`, so `BASE64_RUN` fails on the `:;,` prefix.
+ * Measured 2026-10-11: the image was scrubbed, the case-insensitive AWS key rule matched
+ * inside the base64, the ADOPTER stored the fragment as a vault entry named jwt-7 ("stored
+ * … from the conversation for this session"), the payload went out corrupt and the
+ * endpoint answered `400 invalid_request` — the same symptom as the 2026-10-10 incident,
+ * one hook further out, because the guard was never given to the sibling path.
+ *
+ * ANY length, deliberately. The payload is base64 by construction, so a substring rewrite
+ * cannot be "a masked secret" here, only a corrupt file. `data:text/plain,…` (readable
+ * text, no `;base64,`) is NOT exempt and is still masked like any other prose.
+ */
+const DATA_URL_BASE64 = /^data:[^\s,]*;base64,/i;
+
 function isBinaryPayload(parent: Record<string, unknown> | unknown[], key: string, value: string): boolean {
   if (key === "data" && !Array.isArray(parent)) {
     const mime = parent.mimeType;
@@ -573,6 +601,7 @@ function isBinaryPayload(parent: Record<string, unknown> | unknown[], key: strin
     const type = parent.type;
     if (typeof type === "string" && /^(?:image|audio|video)$/i.test(type)) return true;
   }
+  if (DATA_URL_BASE64.test(value)) return true;
   if (value.length < BINARY_PAYLOAD_MIN) return false;
   if (value.length % 4 === 1) return false;
   return BASE64_RUN.test(value);
