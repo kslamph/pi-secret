@@ -187,6 +187,35 @@ so:
 For a hostile endpoint the answer is a sandbox boundary with egress substitution — see pi's
 `docs/containerization.md` (the `sbx` pattern). pi-secret complements that; it does not replace it.
 
+### What you are told, and when
+
+**pi-secret notifies you when it needs something from you, or when it failed to do its job.
+Everything else is in `/sec list`, the status line, the receipts, or the transcript.** The test
+applied to every message: if it ends with no verb you could perform, it is information, not a
+notice.
+
+You will be interrupted for:
+
+| | |
+|---|---|
+| a command writing a `{{sec:NAME}}` **reference** into a file | only you can materialise the value; that file would hold the literal text |
+| another extension owning `bash` | refs will not expand until you reorder loading or disable it |
+| a possible secret pi-secret left alone in your own text | shape-only match, no keyword: your call |
+| a scrub that could not run (fail-closed) | pi-secret could not do its job |
+| `/sec off` | it states the cost before it flips, because off means off |
+
+You will not be interrupted for a mask count, an adoption, a capture, or a write-back — those
+are the design working. The same information is durable and quieter: `/sec list` shows every
+entry with its **source** and age, the status line shows how many are active, and a capture is
+written to the transcript as a receipt entry (never sent to the model). The model's own copy is
+the one-line `[pi-secret]` note appended to a tool result it should know was rewritten.
+
+The trade, stated plainly: the old per-tool-call count is how the over-capture bug of
+2026-10-11 was noticed, by reading "masked 2 …" and asking why. That tripwire is now
+`/sec list`'s source column — an entry adopted from output where you did not expect one is
+visible there — plus the admission bar, which keeps a code identifier out of the vault in the
+first place.
+
 ### Known gaps
 
 1. **Image and other binary content is never filtered.** pi hands the model a screenshot as base64;

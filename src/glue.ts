@@ -318,11 +318,9 @@ export function injectToolCall(
             for (const n of next.used) if (!expanded.includes(n)) expanded.push(n);
           }
         }
-        return {
-          expanded,
-          env: {},
-          notify: `pi-secret: wrote sec:${expanded.join(", ")} back into ${path}, the file ${expanded.length === 1 ? "it was" : "they were"} read from`,
-        };
+        // Silent: this is the round-trip working, not an event. The file holds the real value
+        // and the transcript holds the ref (notify policy, 2026-10-11).
+        return { expanded, env: {} };
       }
       // Non-resolving prose in a non-doc target: quoting syntax nobody stores.
       return { expanded: [], env: {} };

@@ -150,13 +150,15 @@ async function decideScope(
  * silent, because the adopter reports only names that are new.
  */
 function announcingAdopter(v: Vault, ctx: ExtensionContext) {
-  return vaultAdopter(v, (name) => {
+  // No announcement (2026-10-11, notify policy): an adopted value is something the MODEL can now
+  // use, not something the user can act on, and the entry is listed with its source in
+  // `/sec list`. The status line's count still moves, which is the whole ambient signal.
+  return vaultAdopter(v, () => {
     if (!ctx.hasUI) return;
     try {
-      ctx.ui.notify(`pi-secret: stored sec:${name} from the conversation for this session`, "info");
       ctx.ui.setStatus("pi-secret", `sec: ${v.size()} active`);
     } catch {
-      /* a notice is not worth failing the request over */
+      /* a status line is not worth failing the request over */
     }
   });
 }
@@ -273,13 +275,9 @@ export default function piSecret(pi: ExtensionAPI): void {
     const { scope, leftAlone } = await decideScope(event.text, ctx, confirmGuesses);
     const out = captureFromText(event.text, vault(ctx), { scope });
     if (out.captured.length) {
+      // The receipt entry is the record: durable, in the transcript, and not sent to the model.
+      // A toast repeating it per capture is noise (notify policy, 2026-10-11).
       appendReceipt(pi, out.captured);
-      ctx.ui.notify(
-        out.captured
-          .map((c) => `captured sec:${c.name} · ${c.label} · len ${c.length}${c.evidence ? ` · ${c.evidence}` : ""}`)
-          .join("\n"),
-        "info",
-      );
     }
     if (leftAlone > 0) {
       // Said out loud on purpose: a silent no-op looks identical to a detector that
@@ -357,33 +355,24 @@ export default function piSecret(pi: ExtensionAPI): void {
     } catch {
       /* best-effort: without an origin a write-back is refused, which is the old behaviour */
     }
-    if (out.hits && ctx.hasUI) {
-      // Never interpolate event.input here: it carries EXPANDED args with real values.
-      // Names only, and the user sees them: an adopted credential is the one vault entry
-      // nobody typed, so it is announced rather than appearing silently in /sec list.
-      //
-      // Two honesty rules, both measured on 2026-10-11. (1) A count is not evidence of a
-      // secret: reading this project's own source produced 10 hits and not one credential,
-      // so the number is described as what it counted. (2) With the switch off the filter
-      // is still running, which looks exactly like a switch that ignored `/sec off`.
-      const stored = adopted.length ? ` — stored as ${adopted.map((n) => `sec:${n}`).join(", ")} for this session` : "";
-      ctx.ui.notify(
-        `pi-secret masked ${out.hits} credential-shaped span(s) in ${event.toolName} output${stored}`,
-        "info",
-      );
-    }
-    if (adopted.length && ctx.hasUI) ctx.ui.setStatus("pi-secret", `sec: ${v.size()} active`);
-    // NOTHING is said about a binary payload. It is not rewritten (masking base64 corrupts
-    // the image and the provider rejects the request — the 2026-10-10 and 2026-10-11 400s), and
-    // this line used to announce every pass-through. Owner verdict, 2026-10-11: debug
-    // information, not a warning; silence it.
+    // NOTHING is said to the user about an ordinary rewrite (owner ruling 2026-10-11).
+    // The policy: a notice is only for something you can act on, or something pi-secret failed
+    // to do. "masked N credential-shaped span(s)" is neither — it fired on every tool call, its
+    // count was never evidence of a secret (10 hits, 0 credentials, in this project's own source),
+    // and it is the one message that taught readers to skip the others.
     //
-    // The reasoning it replaces was "a silent pass-through reads as checked-and-found-nothing,
-    // and this is the one case where that is false" — which is true, and is already answered
-    // once in the system prompt ("images are never filtered, do not screenshot images that show
-    // credentials"). Repeating it on every screenshot is how a reader learns to ignore the
-    // messages that matter. `scrubToolResult` still reports `skippedBinary` for tests and
-    // diagnostics; nothing user-facing consumes it.
+    // Where that information went, none of it lost:
+    //   - the model gets it in the result itself, as the trailing `[pi-secret]` note;
+    //   - you get it in `/sec list`, which shows every entry's NAME, source and age, and in the
+    //     status line's count, which is ambient rather than interrupting;
+    //   - the durable record of a capture is the receipt entry in the transcript.
+    //
+    // The real cost, stated plainly: those toasts are how the owner caught the over-capture bug
+    // of 2026-10-11 by reading "masked 2 ...". That tripwire is now `/sec list`'s source column
+    // plus the admission bar that makes junk admission structurally impossible, not a toast.
+    // The ONE ambient signal for this path: the status line's count moves. No toast, no
+    // interruption, and `/sec list` has the names, sources and ages.
+    if (adopted.length && ctx.hasUI) ctx.ui.setStatus("pi-secret", `sec: ${v.size()} active`);
     // Returned unconditionally, including when hits === 0: this hook is the primary
     // guarantee (it runs before the result message is built and persisted), so the
     // caller must never be left deciding what to do with unsanitised text.

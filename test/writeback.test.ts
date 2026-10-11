@@ -41,8 +41,9 @@ describe("writing a ref back into the file it was read from", () => {
     expect(input.edits[0]!.oldText).toBe(`AWS_SECRET_ACCESS_KEY=${SECRET}\n`);
     expect(input.edits[0]!.newText).toContain(`AWS_SECRET_ACCESS_KEY=${SECRET}\nAWS_REGION`);
     expect(input.path).toBe(".env");
-    expect(out.notify).toContain("back into .env");
-    expect(out.notify).not.toContain(SECRET);
+    // Nothing is reported: the round-trip working is not an event (notify policy 2026-10-11).
+    expect(out.notify).toBeUndefined();
+    expect(JSON.stringify(out)).not.toContain(SECRET);
   });
 
   it("expands in a full write of the same file, however the path is spelled", () => {

@@ -140,7 +140,10 @@ describe("pi-secret wiring", () => {
     // produce (Task 6 already pins gh_staging_deploy for the same shape).
     expect(out.text).toContain("deploy with {{sec:gh_deploy}}");
     expect(out.text).not.toContain(GH);
-    expect(ctx.ui.notify).toHaveBeenCalledWith(expect.stringMatching(/captured sec:gh_deploy/), "info");
+    // No toast for a capture: the receipt entry is the record, durably in the transcript, and it
+    // is not sent to the model. What the user is told is the status line's count.
+    expect(ctx.ui.notify).not.toHaveBeenCalled();
+    expect(ctx.ui.setStatus).toHaveBeenCalledWith("pi-secret", "sec: 1 active");
   });
 
   it("does not re-capture a message that only holds refs", async () => {
