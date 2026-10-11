@@ -138,7 +138,9 @@ describe("the agent is told what happened to its tool output", () => {
     setActiveScopeKey(undefined);
   });
 
-  it("annotates while the switch is off, because masking is what keeps running", async () => {
+  it("annotates nothing while the switch is off, because nothing is changed", async () => {
+    // The inverse of the hard off: there is no note because there is no rewrite. A note about
+    // a change that did not happen is noise, and noise is what teaches a reader to skip it.
     setActiveScopeKey("/tmp/annotation-4");
     dropSessionVault("/tmp/annotation-4");
     setEnabled(false);
@@ -148,9 +150,8 @@ describe("the agent is told what happened to its tool output", () => {
       "tool_result",
       { toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text: "api_key = " + REAL }] },
       ctx,
-    )) as { content: Array<{ text: string }> };
-    expect(textOf(out)).toContain(NOTE);
-    expect(textOf(out)).not.toContain(REAL);
+    )) as { content: Array<{ text: string }> } | undefined;
+    expect(out).toBeUndefined();
     setEnabled(true);
     setActiveScopeKey(undefined);
   });

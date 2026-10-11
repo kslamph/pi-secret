@@ -19,7 +19,7 @@ import { RECEIPT_TYPE, buildReceiptComponent, type Receipt, type ReceiptItem } f
 import { fingerprint } from "./refs.ts";
 import { isEnabled, isDeclined, declineValue, resetDeclined } from "./state.ts";
 import { registerCommands } from "./commands.ts";
-import { buildToolResultNote, withPiSecretOffPrompt, withPiSecretPrompt } from "./prompt.ts";
+import { buildToolResultNote, withPiSecretPrompt } from "./prompt.ts";
 
 export const VERSION = "0.5.0";
 
@@ -253,19 +253,13 @@ export default function piSecret(pi: ExtensionAPI): void {
   /**
    * The model's guide to pi-secret (src/prompt.ts, spec §12k).
    *
-   * A different, shorter note while the switch is off — because the output filter KEEPS
-   * running then. The switch turns off capabilities (capture, expansion, the vault);
-   * masking stays, since un-masking would put a credential on the wire. That split is
-   * invisible from the result itself, so skipping the prompt here handed the model
-   * rewritten output with no idea who rewrote it, which read as a broken switch rather
-   * than a deliberate one.
+   * Nothing while the switch is off, which is now literally true: with pi-secret off no ref
+   * is substituted, no value is masked, and nothing it does can produce a marker. A prompt
+   * describing machinery that is not running is worse than no prompt.
    */
   pi.on("before_agent_start", async (event) => {
-    return {
-      systemPrompt: isEnabled()
-        ? withPiSecretPrompt(event.systemPrompt)
-        : withPiSecretOffPrompt(event.systemPrompt),
-    };
+    if (!isEnabled()) return undefined;
+    return { systemPrompt: withPiSecretPrompt(event.systemPrompt) };
   });
 
   pi.on("input", async (event, ctx) => {
@@ -326,12 +320,20 @@ export default function piSecret(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_result", async (event, ctx) => {
+    /**
+     * HARD OFF, owner ruling 2026-10-11. `/sec off` stops everything, this hook included.
+     *
+     * It used to keep masking with the switch off, on the reasoning that a filter costs only
+     * context while un-masking leaks — true, and it is why the switch defaults ON. But it made
+     * "off" untrue: a user who read a mask after turning the switch off had been told, by the
+     * tool itself, that pi-secret was still running. For a safety tool, being believed is the
+     * product. The guarantee is unchanged for everyone who leaves the switch on, which is
+     * everyone who wants it, and `/sec off` now states the cost at the moment of decision.
+     */
+    if (!isEnabled()) return undefined;
     const v = vault(ctx);
     const adopted: string[] = [];
-    // Gated on the switch, unlike the scrub itself: `/sec off` empties the vault on purpose,
-    // and adopting here would quietly refill it. Masking still happens, with the marker.
-    const enabled = isEnabled();
-    const adopt = enabled ? vaultAdopter(v, (name) => adopted.push(name)) : undefined;
+    const adopt = vaultAdopter(v, (name) => adopted.push(name));
     const out = scrubToolResult(
       { toolName: event.toolName, content: event.content as unknown[], details: event.details },
       v,
@@ -346,7 +348,7 @@ export default function piSecret(pi: ExtensionAPI): void {
     const note = buildToolResultNote(out.hits, out.skippedBinary, adopted);
     if (note) out.content = [...out.content, { type: "text", text: note }];
     // After the scrub, so a credential adopted from this read already has a vault entry.
-    if (enabled) try {
+    try {
       recordReadOrigins(
         { toolName: event.toolName, input: event.input as Record<string, unknown>, content: event.content as unknown[] },
         v,
@@ -365,9 +367,8 @@ export default function piSecret(pi: ExtensionAPI): void {
       // so the number is described as what it counted. (2) With the switch off the filter
       // is still running, which looks exactly like a switch that ignored `/sec off`.
       const stored = adopted.length ? ` — stored as ${adopted.map((n) => `sec:${n}`).join(", ")} for this session` : "";
-      const state = enabled ? "" : " — pi-secret is OFF; this filter stays on, it is what keeps values off the endpoint";
       ctx.ui.notify(
-        `pi-secret masked ${out.hits} credential-shaped span(s) in ${event.toolName} output${stored}${state}`,
+        `pi-secret masked ${out.hits} credential-shaped span(s) in ${event.toolName} output${stored}`,
         "info",
       );
     }

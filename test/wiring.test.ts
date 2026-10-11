@@ -378,19 +378,22 @@ describe("pi-secret wiring", () => {
     expect(vaultForSession("/tmp/s.jsonl").resolve("db_password")).toBe(secret);
   });
 
-  it("does not adopt while pi-secret is off, but still masks", async () => {
+  // Was "does not adopt while pi-secret is off, but still masks". The masking half of that
+  // was a deliberate choice, then reported as a bug and reversed by the owner on 2026-10-11:
+  // `/sec off` is now a hard off, so nothing is masked and nothing is adopted.
+  it("touches nothing while pi-secret is off", async () => {
     const h = harness();
     piSecret(h.pi);
     setActiveScopeKey("/tmp/s.jsonl");
     dropSessionVault("/tmp/s.jsonl");
     setEnabled(false);
     try {
-      const out = (await h.fire(
+      const out = await h.fire(
         "tool_result",
-        { toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text: "AKIAABCDEFGHIJKLMNOP" }] },
+        { toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text: "AKIA" + "ABCDEFGHIJKLMNOP" }] },
         ctx,
-      )) as { content: Array<{ text: string }> };
-      expect(out.content[0]?.text).toBe("{{sec:redacted}}");
+      );
+      expect(out, "with the switch off pi-secret does not touch tool output").toBeUndefined();
       expect(vaultForSession("/tmp/s.jsonl").size()).toBe(0);
     } finally {
       setEnabled(true);
@@ -401,22 +404,17 @@ describe("pi-secret wiring", () => {
   // is injected while off, because the switch was documented as turning off masking too.
   // It does not (masking is a filter — see the B1 note), so the model was getting
   // rewritten output with no explanation. Off gets its own, shorter note.
-  it("appends a shorter note while off, and the full guide while on", async () => {
+  // The off-state note added on 2026-10-11 is gone with the hard off: with pi-secret off no ref
+  // is substituted and nothing is masked, so there is no machinery to describe. A prompt about
+  // a filter that is not running is worse than no prompt.
+  it("appends the guide only while on", async () => {
     const h = harness();
     piSecret(h.pi);
     const on = (await h.fire("before_agent_start", { prompt: "hi", systemPrompt: "BASE" }, ctx)) as { systemPrompt: string };
     expect(on.systemPrompt).toMatch(/^BASE\n\n<pi_secret>/);
     setEnabled(false);
     try {
-      const off = (await h.fire("before_agent_start", { prompt: "hi", systemPrompt: "BASE" }, ctx)) as
-        | { systemPrompt: string }
-        | undefined;
-      expect(off?.systemPrompt).toMatch(/^BASE\n\n<pi_secret_off>/);
-      // It must say the filter is still running, or the model cannot tell a redaction
-      // from the file's real content.
-      expect(off?.systemPrompt).toMatch(/filter is still running/i);
-      // ...and that a ref is inert now, which is the other half of what off means.
-      expect(off?.systemPrompt).toMatch(/NOT expand/);
+      expect(await h.fire("before_agent_start", { prompt: "hi", systemPrompt: "BASE" }, ctx)).toBeUndefined();
     } finally {
       setEnabled(true);
     }
@@ -788,11 +786,17 @@ describe("the file-read masking default", () => {
 
 /**
  * B1 (2026-08): `/sec off` was a half-switch — injection and capture stopped, but the
- * VAULT stayed populated and output scrubbing stayed on. The last one is right and
- * deliberate (masking is a filter, not a capability: extra masking can only cost context,
- * while un-masking would leak). Keeping the vault was harder to justify: with the values
- * still in memory, anything that can reach the injection path can still spend them, and
- * "I turned pi-secret off" should mean no capability is handed out at all.
+ * VAULT stayed populated and output scrubbing stayed on. Keeping the vault was the easier
+ * half to justify wrong: with the values still in memory, anything that can reach the
+ * injection path can still spend them, and "I turned pi-secret off" should mean no capability
+ * is handed out at all.
+ *
+ * 2026-10-11: the OTHER half is now reversed too. Masking stayed on under the switch until the
+ * owner reported that as a bug — after `/sec off`, a read still produced "pi-secret masked 2
+ * secret occurrence(s)", and nothing had ever said that was supposed to happen. `/sec off` is a
+ * hard off: tool output is not scrubbed, not annotated and not adopted while it is off, and the
+ * confirmation names the cost before the switch flips. See test/off-state-honesty.test.ts for the
+ * behaviour and the reasoning.
  */
 describe("/sec off is a real off", () => {
   it("empties the vault, so a ref cannot be expanded afterwards", async () => {

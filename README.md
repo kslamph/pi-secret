@@ -131,12 +131,11 @@ The argument form works everywhere, including headless sessions:
 | `/sec off` / `/sec on` | Stop or resume. `off` clears this session's values, after a confirmation. |
 | `--sec-file-reads=false` | The one switch that stops masking of file reads (`read`, `grep`, `find`, `ls`). |
 
-`/sec off` turns off **capabilities** — capture, ref expansion, the vault — and deliberately leaves
-the **output filter** on: masking is a filter, not a capability, and un-masking would put a
-credential on the wire. So with the switch off, `{{sec:…}}` refs in tool output may still be
-mangled where a value looked credential-shaped; they are redacted markers with nothing behind them,
-because the vault was cleared. `off` says so when it happens, and the model gets a shortened guide
-that says the same. `--sec-file-reads=false` turns off masking for file reads only. |
+`/sec off` is a **hard off**: capture, ref expansion, the vault AND output scrubbing all stop, and the
+tool says so — both in the confirmation, before anything changes, and in the notification after. With the
+switch off, a credential in tool output reaches the provider; nothing marks it, and nothing will tell you
+it was there. `--sec-file-reads=false` is the narrower switch: it stops masking of `read`/`grep`/`find`/`ls`
+only. The guarantee everyone relies on is the default state — the switch is on, and you have to turn it off.
 
 ## How it works
 

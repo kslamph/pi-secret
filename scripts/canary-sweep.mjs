@@ -44,9 +44,49 @@ const roots = (process.env.SWEEP_ROOTS ? process.env.SWEEP_ROOTS.split(",") : DE
 
 const hits = [];
 let examined = 0;
+let modelAuthoredLines = 0;
+
+/**
+ * The lines of a session file that pi-secret is responsible for.
+ *
+ * A canary in an ASSISTANT-authored entry is not a leak and never was: since 0.4.0 the design is
+ * one-directional — nothing that came FROM the model is filtered, anywhere — so a value the model
+ * itself echoed (a tool call it wrote, a sentence it produced) stays verbatim in the transcript by
+ * decision. `test/helpers/session.ts`'s `readNonModel()` draws exactly this line, and the sweep has
+ * to draw the same one or it fails the build for behaviour the project chose deliberately.
+ *
+ * It did: test/integration/canary.test.ts has the model call `printf %s "$CANARY"`, which is
+ * unfiltered by policy and therefore persisted, and the sweep — scanning raw text — called that a
+ * leak. A gate that red on its own design is a gate that gets disabled, which is worse than none.
+ *
+ * Everything else is still scanned: user input, tool results, custom entries, unparseable lines,
+ * and every non-JSONL file (bash truncation snapshots, which are tool output).
+ */
+const nonModelLines = (file, text) => {
+  if (!file.endsWith(".jsonl")) return text;
+  const kept = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      kept.push(line); // header or a partial line: not classifiable, so not exempt
+      continue;
+    }
+    const modelAuthored = entry?.message?.role === "assistant" || entry?.type === "compaction";
+    if (modelAuthored) {
+      modelAuthoredLines++;
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.join("\n");
+};
+
 /** Roots may be a single snapshot FILE (pi writes `tmpdir()/pi-bash*` as files), not
  *  just a directory, so readdirSync-then-recurse cannot be the only path: on a file
- * root it throws ENOTDIR, walk() returns, and the snapshot goes unread. */
+ *  root it throws ENOTDIR, walk() returns, and the snapshot goes unread. */
 const scanFile = (full) => {
   let size;
   try {
@@ -56,7 +96,7 @@ const scanFile = (full) => {
   }
   if (size >= 2_000_000) return;
   examined++;
-  const text = readFileSync(full, "utf8");
+  const text = nonModelLines(full, readFileSync(full, "utf8"));
   for (const canary of canaries) if (text.includes(canary)) hits.push(`${full} contains a canary`);
 };
 const walk = (target, depth = 0) => {
@@ -101,4 +141,7 @@ if (examined === 0) {
   );
   process.exit(2);
 }
-console.log(`canary sweep clean across ${roots.length} roots (${examined} files examined)`);
+console.log(
+  `canary sweep clean across ${roots.length} roots (${examined} files examined, ` +
+    `${modelAuthoredLines} model-authored session lines exempt by the one-directional design)`,
+);

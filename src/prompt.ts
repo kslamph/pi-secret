@@ -62,39 +62,10 @@ export function withPiSecretPrompt(systemPrompt: string): string {
   return `${systemPrompt}\n\n${PI_SECRET_PROMPT}`;
 }
 
-/** The ref syntax, assembled so this file never contains a live ref to be expanded. */
-const REF_SYNTAX = "{{" + "sec:NAME}}";
+/** The markers, assembled so this file never contains a live ref to be expanded. */
 const GENERIC_SYNTAX = "{{" + "sec:redacted}}";
 /** The prefix the model is told to recognise. Stable: it is a contract, not cosmetics. */
 export const NOTE_TAG = "pi-secret";
-
-/**
- * The model-facing note while `/sec off` is in effect.
- *
- * The switch turns off CAPABILITIES — capture, expansion, the vault — and deliberately
- * leaves the output filter on, because masking is what keeps a credential off the
- * provider and un-masking would put one there. That split is invisible from the tool
- * result itself, so the model was being handed rewritten output with no idea who rewrote
- * it: reported 2026-10-11 as "`/sec off` did not work", because the mask notification was
- * the only evidence and nothing had said what it meant.
- *
- * Short by design. With the switch off there is no ref to expand, no vault to list and no
- * capture to do, so everything else in the full guide would be describing machinery that
- * is not running.
- */
-export const PI_SECRET_OFF_PROMPT = `<pi_secret_off>
-pi-secret is OFF for this session. It is not capturing anything, and this session's values were cleared, so ${REF_SYNTAX} will NOT expand — treat a ref as an error, not a value.
-Its output filter is still running. Credential-shaped text in tool output can still be replaced by a marker before you see it.
-- A marker is a redaction, not file content: the value is not in the file you read and cannot be recovered from it.
-- Do not report the file as broken, do not "fix" it, and do not try to recover the value (no od, xxd, base64 or slicing — that is a leak, not a workaround).
-- Masks are often false positives on code and documentation. If you need the value, ask the user for it.
-</pi_secret_off>`;
-
-/** Append the off-state section once, idempotently. */
-export function withPiSecretOffPrompt(systemPrompt: string): string {
-  if (systemPrompt.includes("<pi_secret_off>")) return systemPrompt;
-  return `${systemPrompt}\n\n${PI_SECRET_OFF_PROMPT}`;
-}
 
 /**
  * The trailing note appended to a tool result that was rewritten.

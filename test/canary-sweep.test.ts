@@ -56,6 +56,38 @@ describe("canary sweep", () => {
     expect(result.out).toContain("contains a canary");
   });
 
+  it("ignores a canary the MODEL wrote, which the one-directional design keeps on purpose", () => {
+    // This is what made `npm run test:canary` red on 2026-10-11: the integration suite has the
+    // model call `printf %s "$CANARY"`, that tool call is persisted verbatim by design, and the
+    // sweep scanned raw text. Same rule as test/helpers/session.ts's readNonModel().
+    const root = scratch("pi-secret-sweep-model-");
+    writeFileSync(
+      join(root, "session.jsonl"),
+      [
+        JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { command: `printf %s "MARKER"` } }] } }),
+        JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "clean" }] } }),
+      ].join("\n"),
+    );
+    const result = sweep({ SWEEP_ROOTS: root, CANARY_VALUES: "MARKER" });
+    expect(result.status).toBe(0);
+    // ...and it says how many lines it exempted, so the exemption cannot grow silently.
+    expect(result.out).toContain("1 model-authored session lines exempt");
+  });
+
+  it("still fails on a canary in a TOOL RESULT, which pi-secret does own", () => {
+    const root = scratch("pi-secret-sweep-toolresult-");
+    writeFileSync(
+      join(root, "session.jsonl"),
+      [
+        JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "MARKER" }] } }),
+        JSON.stringify({ type: "message", message: { role: "toolResult", content: [{ type: "text", text: "leaked MARKER" }] } }),
+      ].join("\n"),
+    );
+    const result = sweep({ SWEEP_ROOTS: root, CANARY_VALUES: "MARKER" });
+    expect(result.status).not.toBe(0);
+    expect(result.out).toContain("contains a canary");
+  });
+
   it("passes on a root that is scanned and clean", () => {
     const root = scratch("pi-secret-sweep-clean-");
     writeFileSync(join(root, "session.jsonl"), '{"text":"token={{sec:gh_pat}}"}');

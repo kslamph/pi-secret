@@ -66,7 +66,8 @@ async function confirmClearAll(ctx: ExtensionCommandContext, vault: Vault): Prom
   if (!ctx.hasUI || vault.size() === 0) return true;
   return ctx.ui.confirm(
     "Disable pi-secret",
-    "CLEAN ALL KEYS, and disable SEC?\n\nMasking of tool output stays on — it is a filter, not a capability, and it is what keeps credentials off the provider.",
+    "CLEAN ALL KEYS, and disable SEC?\n\nOutput will no longer be scrubbed: credentials in tool output will reach the provider. " +
+      "Run /sec on to turn protection back on.",
   );
 }
 
@@ -181,14 +182,17 @@ export async function runSecCommand(
       setEnabled(false);
       // The values go too. Leaving them in memory would mean "off" stopped handing out
       // new capabilities while every existing ref stayed spendable, which is not what
-      // someone who just typed `/sec off` is asking for. Output scrubbing deliberately
-      // stays ON: masking is a filter, not a capability — extra masking can only cost the
-      // model context it was going to lose anyway, while un-masking would leak.
+      // someone who just typed `/sec off` is asking for. Output scrubbing goes too (owner
+      // ruling 2026-10-11): it used to stay on, on the reasoning that masking is a filter and
+      // extra masking can only cost context. That made "off" untrue — the user read a mask
+      // after switching off and concluded the switch was broken — and being believed is the
+      // product. The guarantee is the default state, not something to smuggle through a
+      // switch that claims to stop everything.
       dropActiveVault();
       ctx.ui.notify(
-        "pi-secret disabled for this session — refs will not expand, and this session's values were cleared. " +
-          "Add them again with /sec add if you need them back. " +
-          "Masking of tool output still runs: it is a filter, not a capability, and it is what keeps credentials off the endpoint.",
+        "pi-secret disabled for this session — this session's values were cleared, refs will not expand, " +
+          "and tool output is no longer scrubbed: a credential in it will reach the provider. " +
+          "Run /sec on to turn protection back on, and /sec add to restore a value.",
         "warning",
       );
       return;
@@ -248,7 +252,8 @@ export async function runSecMenu(ctx: ExtensionCommandContext, vault: Vault): Pr
         setEnabled(false);
         dropActiveVault();
         ctx.ui.notify(
-          "pi-secret disabled and this session's values were cleared. Masking of tool output still runs.",
+          "pi-secret disabled and this session's values were cleared. Tool output is no longer scrubbed: " +
+            "a credential in it will reach the provider. Run /sec on to turn protection back on.",
           "warning",
         );
       } else {
