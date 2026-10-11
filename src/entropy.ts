@@ -206,6 +206,53 @@ export function hasSecretReferencePrefix(value: string): boolean {
   return REFERENCE_PREFIX_RE.test(value.trim());
 }
 
+/**
+ * The ADMISSION bar: is this value worth putting in the session VAULT?
+ *
+ * Deliberately a DIFFERENT and stricter question from the masking bar, because the two
+ * decisions have opposite failure costs and used to share one knob:
+ *
+ *  - Masking is per-hit and ephemeral. A wrong hit costs one ugly marker, which the user
+ *    can see and switch off (`sec-file-reads`).
+ *  - Admission is persistent and state-mutating. One entry arms the value pass to rewrite
+ *    that string in every LATER tool result, and arms ref expansion to substitute a live
+ *    value wherever the agent later types a colliding name. Measured 2026-10-11: a
+ *    session that read a TypeScript file and grepped a minified bundle filled the vault
+ *    with 40 entries, not one a credential — including the English word "stored" — and a
+ *    placeholder the agent typed into a test file arrived IN THE FILE as a different live
+ *    value. That is the loop; admission is its engine.
+ *
+ * So: one opaque token, long enough, mixed enough, high-entropy enough, and built only
+ * from characters a credential can carry — the single anchored charset below, rather than
+ * another shared veto list with a twin in another file, which is the drift that produced
+ * this incident in the first place.
+ *
+ * The charset allows `=` at the END only, as base64 padding, and that is what rejects
+ * `cachedTokens=…`: an assignment is not padding. It is also what accepts a real AWS
+ * secret key, because those are base64 and contain `/`.
+ *
+ * Two deliberate exclusions from `looksCredentialish`, which is the right question for
+ * the input path but the wrong one here:
+ *  - its "looks like a filesystem path" rule rejects every AWS secret key;
+ *  - its "colon or comma list" rule would reject every DSN, which is why
+ *    `postgres://user:pass@host` is accepted explicitly below instead.
+ */
+const PADDED_BASE64_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
+
+export function looksWorthAdopting(value: string): boolean {
+  const t = value.trim();
+  if (t.length < 20) return false;
+  if (isDigestShaped(t)) return false;
+  if (isPlaceholderValue(t)) return false;
+  // A scheme URL carrying userinfo IS the credential, punctuation and all.
+  if (URL_WITH_USERINFO.test(t)) return true;
+  if (!PADDED_BASE64_RE.test(t)) return false;
+  if (/[^=]=[^=]/.test(t)) return false; // `=` as an assignment, not as padding
+  if (looksLikeIdentifierText(t)) return false;
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9\s]/].filter((r) => r.test(t)).length;
+  return classes >= 2 && shannonEntropy(t) > 3.6;
+}
+
 export function isPlaceholderValue(value: string): boolean {
   const v = value.trim();
   return v.length === 0 || PLACEHOLDER_VALUE_RE.test(v);

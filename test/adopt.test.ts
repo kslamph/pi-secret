@@ -30,7 +30,11 @@ describe("adopting credentials from tool output", () => {
   });
 
   it("names PEM and JWT matches by kind", () => {
-    const pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----";
+    // A realistic armored body. The admission bar judges the body, so a stub too short to
+    // be key material is refused — and the refusal is CORRECT: a 6-character "key" is
+    // not one, and admitting it is how a session vault fills with documentation.
+    const body = "MIIEowIBAAKCAQEAy8Dbv8prpJ/0kKhlGeJYozo2t60EG8L0561g13R29LvMR5hyvGZlVDPMK";
+    const pem = `-----BEGIN RSA PRIVATE KEY-----\n${body}\n-----END RSA PRIVATE KEY-----`;
     expect(scrub(pem).text).toBe("{{sec:private_key}}");
     const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
     expect(scrub(`Authorization: ${jwt}`).text).toContain("{{sec:");

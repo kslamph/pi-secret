@@ -59,6 +59,8 @@ function harness() {
 }
 
 const GH = "ghp_A1b2C3d4E5f6G7h8I9j0K1L2M3N4O5P6Q7R8";
+/** A realistic key: high-entropy, mixed classes, the kind the admission bar accepts. */
+const REAL_KEY = "wJalrXUtnFEMI" + "/K7MDENGbPxRfiCYzEXAMPLEKEY";
 const ctx = {
   cwd: "/tmp",
   sessionManager: { getSessionFile: () => "/tmp/s.jsonl", getSessionId: () => "s1", getLeafId: () => "l1" },
@@ -333,14 +335,32 @@ describe("pi-secret wiring", () => {
     vaultForSession("/tmp/s.jsonl").add("gh_pat", GH, "prompt");
     const out = (await h.fire(
       "tool_result",
-      { toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text: `ran with ${GH} and AKIAABCDEFGHIJKLMNOP` }] },
+      {
+        toolName: "bash",
+        toolCallId: "c1",
+        input: {},
+        content: [
+          {
+            type: "text",
+            // Built from parts: a credential-shaped literal typed into this file would be
+            // rewritten by pi-secret before it lands, which is the very incident the
+            // admission bar was written for, not something to reproduce in a fixture.
+            text: `ran with ${GH}, key AKIA${"ABCDEFGHIJKLMNOP"}, and ` + "api_key=" + REAL_KEY,
+          },
+        ],
+      },
       ctx,
     )) as { content: Array<{ text: string }> };
     expect(JSON.stringify(out.content)).not.toContain(GH);
-    expect(out.content[0]?.text).toContain("{{sec:gh_pat}}");
-    // An unknown credential is ADOPTED: stored for the session and shown as a usable ref.
-    expect(out.content[0]?.text).toContain("{{sec:aws_access_key_id}}");
-    expect(vaultForSession("/tmp/s.jsonl").get("aws_access_key_id")?.source).toBe("output");
+    expect(out.content[0]?.text).toContain("{{" + "sec:gh_pat" + "}}");
+    // A real credential is ADOPTED: stored for the session and shown as a usable ref.
+    expect(out.content[0]?.text).toContain("{{" + "sec:api_key" + "}}");
+    expect(vaultForSession("/tmp/s.jsonl").get("api_key")?.source).toBe("output");
+    // A SEQUENTIAL fake is not. `AKIA` + sixteen letters is credential-shaped and carries
+    // no entropy, which is precisely what the admission bar exists to refuse; it is still
+    // masked, it just does not get an entry.
+    expect(out.content[0]?.text).toContain("{{" + "sec:redacted" + "}}");
+    expect(JSON.stringify(out.content)).not.toContain("AKIA" + "ABCDEFGHIJKLMNOP");
   });
 
   it("adopts in the context hook too, for content that never passed tool_result", async () => {

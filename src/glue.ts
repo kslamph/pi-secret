@@ -7,6 +7,7 @@ import { redactAllText, scrubDeep, scrubText, type ShapeAdopter, type ShapeHit }
 import { applyCapture, findCandidates, suggestNames, type CapturedItem } from "./capture.ts";
 
 import { MIN_SCRUBABLE_LENGTH, RESERVED_NAME, isValidName } from "./refs.ts";
+import { looksWorthAdopting } from "./entropy.ts";
 
 const BLOCKED_IN_PATH = new Set(["read", "grep", "find", "ls"]);
 const PRESERVED_DETAIL_KEYS: ReadonlySet<string> = new Set(["fullOutputPath"]);
@@ -365,6 +366,39 @@ function adoptedName(hit: ShapeHit, taken: ReadonlySet<string>): string | undefi
 }
 
 /**
+ * Is this shape hit worth an ENTRY in the session vault?
+ *
+ * Masking decided it is; admission decides it again, because admission is the persistent,
+ * state-mutating half. Masking is per-hit and ephemeral — a wrong hit costs one visible
+ * marker the user can switch off — while an admitted value arms the value pass to rewrite
+ * that string in every later tool result and arms ref expansion to substitute a live value
+ * wherever the agent later types a colliding name. Measured 2026-10-11: reading this
+ * project's own TypeScript and grepping a minified bundle filled a session vault with 40
+ * entries, none of them a credential, and a placeholder the agent typed into a test file
+ * then arrived IN THE FILE as a different live value.
+ *
+ * Refused admission is not a leak: the value is still masked, it just gets the generic
+ * marker instead of a usable ref. That is the whole asymmetry — masking stays exactly as
+ * tolerant as it was, only the vault gets stricter.
+ *
+ * Every kind is judged, including the anchored formats, and the rule is one predicate
+ * (`looksWorthAdopting`) rather than a per-kind table: the one per-kind rule that could be
+ * written here — "trust the format, skip the check" — is exactly what put AWS's documented
+ * example key into a vault in the first place. A doc example is credential-shaped by
+ * construction, which is the only thing the format actually proves.
+ *
+ * A PEM is judged on its BODY, not its envelope: the armor is newlines and dashes, and a
+ * bar that rejected those would refuse every real private key read from a file.
+ */
+function admissible(hit: ShapeHit): boolean {
+  if (hit.kind !== "pem") return looksWorthAdopting(hit.value);
+  // The armor is newlines and dashes; a bar that judged the envelope would refuse every
+  // real private key read from a file. The BODY is what has to look like key material.
+  const body = hit.value.replace(/-{5}[^-]*-{5}/g, "").replace(/\s+/g, "");
+  return body.length >= 20 && looksWorthAdopting(body);
+}
+
+/**
  * The adopter every scrub path with a vault uses (see ScrubOptions.adopt).
  *
  * Idempotent by value: a value already in the vault, whoever put it there, keeps its name, so
@@ -376,6 +410,7 @@ export function vaultAdopter(vault: Vault, onAdopt?: (name: string) => void): Sh
   return (hit) => {
     const existing = vault.findByValue(hit.value);
     if (existing) return existing.name;
+    if (!admissible(hit)) return undefined;
     if (vault.entries().filter((e) => e.source === "output").length >= MAX_ADOPTED) return undefined;
     const name = adoptedName(hit, new Set(vault.names()));
     if (name === undefined) return undefined;
