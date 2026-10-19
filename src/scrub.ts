@@ -565,6 +565,22 @@ function isOpaque(n: unknown): boolean {
  */
 const BINARY_PAYLOAD_MIN = 2048;
 const BASE64_RUN = /^[A-Za-z0-9+/_-]+={0,2}$/;
+/**
+ * `data:<mediatype>[;<param>]*;base64,<payload>`, matched WHOLE (see BINARY_PAYLOAD_MIN
+ * for why a leaf that merely CONTAINS a data URI is not exempted).
+ *
+ * This shape exists because the structural rule below is not the only way a binary
+ * payload arrives. Measured 2026-10-19: with `api: "openai-completions"` (DeepSeek),
+ * pi-ai converts an image block into
+ * `{type:"image_url", image_url:{url:"data:image/png;base64,<payload>"}}` before the
+ * payload hook runs. There is no sibling `mimeType` and the key is `url`, so neither
+ * structural branch fired; maskShapes then scanned the base64 as if it were prose,
+ * matched long runs like `AQcAAAAAAAAAqD0EHAAAAAAAAACg9hBwAAAAAAAA` 20 times in one
+ * 1440x900 PNG, and the request failed with `400 Invalid base64 data`. Because the
+ * corrupted block stays in the transcript, EVERY later request failed the same way —
+ * the session was dead, not just the turn.
+ */
+const DATA_URI_RE = /^data:([^;,]*)(?:;[^,]*)?;base64,([A-Za-z0-9+/=_-]*)$/i;
 
 function isBinaryPayload(parent: Record<string, unknown> | unknown[], key: string, value: string): boolean {
   if (key === "data" && !Array.isArray(parent)) {
@@ -572,6 +588,20 @@ function isBinaryPayload(parent: Record<string, unknown> | unknown[], key: strin
     if (typeof mime === "string" && mime !== "" && !/^text\//i.test(mime)) return true;
     const type = parent.type;
     if (typeof type === "string" && /^(?:image|audio|video)$/i.test(type)) return true;
+  }
+  const uri = DATA_URI_RE.exec(value);
+  if (uri) {
+    const mime = uri[1] ?? "";
+    // Same decision the structural rule makes from a sibling mimeType: a declared
+    // non-text mediatype means the payload is bytes, and an absent one means we do
+    // not know — and corrupting an unknown is unrecoverable, while leaving it alone
+    // only costs a mask that could never have worked on base64 anyway.
+    if (!mime || !/^text\//i.test(mime)) return true;
+    // text/*: fall through to the backstop on the payload alone, so the prefix does
+    // not hide a run the bare-base64 rule would already have exempted.
+    if (uri[2]!.length < BINARY_PAYLOAD_MIN) return false;
+    if (uri[2]!.length % 4 === 1) return false;
+    return BASE64_RUN.test(uri[2]!);
   }
   if (value.length < BINARY_PAYLOAD_MIN) return false;
   if (value.length % 4 === 1) return false;

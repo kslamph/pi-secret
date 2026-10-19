@@ -102,6 +102,52 @@ describe("binary payloads must survive scrubbing byte-identical", () => {
     expect(block.note).toBe(PREFIX);
   });
 
+  // Regression 2026-10-19 (DeepSeek, `api: "openai-completions"`): pi-ai rewrites
+  // an image block into `{type:"image_url", image_url:{url:"data:image/png;base64,…"}}`
+  // BEFORE the payload hook runs. Neither structural branch matched (no sibling
+  // mimeType; the key is `url`), the content backstop did not match either (the
+  // string starts with `data:`), so maskShapes scanned the base64 and masked 20 long
+  // runs inside one 1440x900 PNG. The provider answered `400 Invalid base64 data`,
+  // and because the corrupt block stayed in the transcript every later request
+  // failed the same way — the session was dead, not just the turn.
+  it("leaves an image_url data URI untouched — the shape an OpenAI-compatible provider actually receives", () => {
+    const payload = base64WithAWSPrefixShape();
+    const url = `data:image/png;base64,${payload}`;
+    const out = scrubDeep([{ type: "image_url", image_url: { url } }], vault(), { shapes: true });
+    const block = (out.value as Array<Record<string, unknown>>)[0]! as {
+      image_url: { url: string };
+    };
+    expect(block.image_url.url).toBe(url);
+    expect(out.hits).toBe(0);
+  });
+
+  it("leaves a data URI that arrives as a bare string alone", () => {
+    const url = `data:image/jpeg;base64,${base64WithAWSPrefixShape()}`;
+    const out = scrubDeep({ text: url }, vault(), { shapes: true });
+    expect((out.value as Record<string, unknown>).text).toBe(url);
+  });
+
+  it("leaves a data URI with no mediatype alone — an unknown is still bytes", () => {
+    const url = `data:;base64,${base64WithAWSPrefixShape()}`;
+    const out = scrubDeep({ url }, vault(), { shapes: true });
+    expect((out.value as Record<string, unknown>).url).toBe(url);
+  });
+
+  it("a text/* data URI still gets the long-run backstop, prefix notwithstanding", () => {
+    const url = `data:text/plain;base64,${base64WithAWSPrefixShape()}`;
+    const out = scrubDeep({ url }, vault(), { shapes: true });
+    expect((out.value as Record<string, unknown>).url).toBe(url);
+  });
+
+  it("a short non-base64 data URI is still scrubbed as prose", () => {
+    const out = scrubDeep({ note: `data:text/plain;charset=utf-8,password=${GH}` }, vault(), {
+      shapes: true,
+    });
+    expect((out.value as Record<string, unknown>).note).toBe(
+      `data:text/plain;charset=utf-8,password=${REF}`,
+    );
+  });
+
   it("a real PNG from the reported incident round-trips byte-identical", () => {
     const png = readFileSync(
       "/home/kslam/.cache/browser-use/01a1255f-7954-744b-a1fe-5ff30c88c9b0/shots/cp-desktop-top.png",
