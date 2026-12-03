@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1] - 2026-12-01
+
+- The npm tarball ships `dist/` again. 0.6.0 was published without it, so the
+  `secretman` bin was missing for `npm install -g pi-secret`; the extension
+  itself was unaffected (pi loads the TypeScript source, and the bash shim
+  fell back to it). `prepack` builds the package, and the release workflow
+  installs and builds before packing.
+
 ## [0.6.0] - 2026-12-01
 
 Redesign. The vault is now the only oracle: the conversation carries a random
