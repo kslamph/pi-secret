@@ -13,9 +13,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
+      # The suite spawns real child processes through pi's own bash tool
+      # definition; the canary file is the CLI end-to-end pass.
       - run: npm test
-      # The canary sweep is the gate on "safe to use" (spec §13): every scenario is
-      # path-agnostic — it does not care WHICH hook would have leaked, only that
-      # nothing did. It runs the real extension against a scripted provider, so
-      # it is slower than the unit suite and kept as its own step.
-      - run: npm run test:canary
+      # dist/ is what `pi install` runs the CLI from (and what npm ships).
+      - run: npm run build

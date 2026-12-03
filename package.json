@@ -1,58 +1,61 @@
 {
   "name": "pi-secret",
-  "version": "0.5.0",
-  "description": "Keep API keys, tokens and passwords out of the model's context: the agent uses {{sec:NAME}} refs, the value is expanded only for the command that needs it.",
+  "version": "0.6.0",
+  "description": "Vaulted secrets for pi: the agent uses a surrogate, the real value is swapped in only for the process that needs it.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kslamph/pi-secret.git"
+  },
+  "homepage": "https://github.com/kslamph/pi-secret#readme",
+  "bugs": "https://github.com/kslamph/pi-secret/issues",
+  "engines": {
+    "node": ">=22"
+  },
   "keywords": [
     "pi-package",
     "pi",
     "pi-extension",
+    "pi-secret",
     "secrets",
     "credentials",
     "api-keys",
     "tokens",
     "redaction",
-    "masked-input",
-    "env",
-    "security"
+    "vault",
+    "surrogate",
+    "env"
   ],
+  "bin": {
+    "secretman": "./dist/cli/main.js"
+  },
   "files": [
+    "dist",
     "src",
     "README.md",
     "LICENSE"
   ],
   "pi": {
     "extensions": [
-      "./src/index.ts"
+      "./src/extension/index.ts"
     ]
   },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "test:canary": "vitest run test/integration && node scripts/canary-sweep.mjs"
+    "build": "tsc -p tsconfig.build.json"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": "~0.85.1",
-    "@earendil-works/pi-coding-agent": "~0.85.1",
-    "@earendil-works/pi-tui": "~0.85.1",
+    "@earendil-works/pi-coding-agent": "*",
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "0.85.1",
-    "@earendil-works/pi-coding-agent": "0.85.1",
-    "@earendil-works/pi-tui": "0.85.1",
+    "@earendil-works/pi-coding-agent": "1.6.1",
     "@types/node": "^22.20.2",
     "typebox": "1.3.7",
     "typescript": "5.9.3",
     "vitest": "4.1.9"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/kslamph/pi-secret.git"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

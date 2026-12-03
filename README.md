@@ -1,252 +1,199 @@
 # pi-secret
 
-**Give the agent your API keys without ever showing it your API keys.**
+Vaulted secrets for pi: the conversation only ever holds a surrogate (`sec_…`), and the real value is substituted into the one process that needs it. The extension ships with the `secretman` CLI that keeps the vault.
 
-pi-secret is an extension for the [pi](https://pi.dev/) coding agent. You paste a
-credential once; from then on the model uses it by *name* — `{{sec:github_token}}` — and the real value is
-substituted only at the moment the command runs.
+A surrogate is `sec_` + 26 Crockford base32 characters (lowercase, no `i l o u`; the last two are a checksum), for example `sec_mwat1n9ytnde36wz9fw2wjp2hq`. It is random at `add` and stored, never derived from the value, so changing a value later or moving the vault does not invalidate an old transcript.
 
-Nothing else changes. Your token is not in the prompt, not in the request body, not in the session
-file, not in `/export`, not in a resumed transcript. But the command that needs it still works.
+Nothing is guessed. Only values the vault holds (and its keyfile) are masked; there is no shape scanner, so ordinary text, identifiers and long base64 blobs are never rewritten.
 
-> **Scope, since 0.4:** the protection is one-directional — it covers what goes **to** the provider,
-> and nothing else. Text the model itself produced is stored and displayed exactly as the model wrote
-> it. There is no `message_end` rewrite and no compaction-summary amendment, so if a value ever
-> reaches the model (you turned `sec-file-reads` off, or a tool the scrubber does not cover printed
-> one) and the model repeats it, that repeat stays in the transcript — while still never being sent
-> anywhere. See [Security model](#security-model--read-this).
+## What's included
 
-```
-you:    /sec add github_token          →  paste it once, masked
-model:  curl -H "Authorization: Bearer {{sec:github_token}}" https://api.github.com/user
-        └─ the shell gets the real token; the model only ever sees that line
-```
+| Surface | Name | What it does |
+|---|---|---|
+| pi extension | `src/extension/index.ts` | read-only vault handle; registers the hooks and the `secret_list` tool |
+| pi tool | `bash` (replacement) | swaps surrogates for values in the spawned command, keeps the surrogate in the transcript, masks the child's output where pi reads it |
+| pi tool | `secret_list` | name, env, weak flag and surrogate per secret; never a value |
+| hook | `session_start` | registers `bash` and `secret_list`; warns when another extension already owns `bash` |
+| hook | `tool_call` | write-class guard (outbound mask, whole-file write refusal, edit guard); outbound mask on every other tool's input |
+| hook | `tool_result` | masks content, details and structured content; drops the cut end of a `grep` line; rewrites pi's truncated-output spill file |
+| hook | `before_provider_request` | masks the outgoing payload; image and binary parts are left alone |
+| hook | `input`, `message_end` | masks user input and the persisted message |
+| hook | `user_bash` | expands a stand-in typed in a `!` command for the shell; masks its output stream |
+| CLI | `secretman` | `init`, `add`, `list`, `run`, `get`, `help`, `--version` |
 
-If a command echoes the token back in its output, the model reads `{{sec:github_token}}` again — not `***`, not a
-redaction marker. It can hand that straight to its next command, which is the whole point: masking
-that destroys the name breaks the round trip, so this one doesn't.
+No slash commands, no shortcuts, no settings keys.
 
 ## Install
 
-```sh
-pi install npm:pi-secret
-```
-
-Other ways in:
+Node >= 22 is required (`engines` in `package.json`). Pi packages are described at https://pi.dev.
 
 ```sh
-pi install /path/to/pi-secret                    # working checkout
-pi install git:github.com/kslamph/pi-secret      # straight from git
-pi -e npm:pi-secret                              # try it ephemerally, no install
+npm install -g pi-secret   # the `secretman` CLI (init, add, list, run)
+pi install npm:pi-secret   # the extension
+secretman init             # creates the vault and keyfile
 ```
 
-## Quick start
+`pi install git:github.com/kslamph/pi-secret` installs the extension from the repository instead. The npm package ships `dist/`, so the CLI and the `secretman` shim the extension puts on a bash child's `PATH` run without a build step.
 
-```
-/sec add github_token      masked prompt; paste, press enter
-/sec                       the menu: what's stored, and what you can do with it
-```
+From a checkout:
 
-Then just tell the agent to use it. It reads `{{sec:NAME}}` and runs
-`curl -H "Authorization: Bearer {{sec:github_token}}" https://api.github.com/user`. To see the value yourself, use
-`/sec` → the entry → **Copy value to clipboard** (`/sec restore github_token` headless). It goes to
-the clipboard and nowhere else — not to the input line, because an editor line is text you submit,
-and that would put it back in the transcript.
-
-## What it does
-
-- **Masked entry.** `/sec add` shows a pi dialog where every character renders as a bullet. The
-  value never reaches a rendered node, so there is no frame to screenshot.
-- **Refs, not replacements.** `{{sec:NAME}}` works in bash commands and tool arguments. The value is
-  injected into the child process's environment for that one call — `process.env` itself stays clean,
-  so one command's secret cannot reach another concurrent command.
-- **Round-trip masking.** Values are masked by *equality* — including base64, hex, URL-encoded and
-  uppercase-hex forms — and by *shape*: provider prefixes (`ghp_`, `sk-`, `AKIA…`, `xox…`, `glpat-`,
-  `npm_`, `hf_`, Stripe, SendGrid), PEM blocks (including a paste that stopped before the END line),
-  JWTs, and `password=` / `api_key:` / `token:` pairs.
-- **Capture on paste.** Paste a credential into the conversation by accident and it is captured into
-  the vault and rewritten to a ref *before* anything is persisted. A receipt line names it — the
-  name, length and a masked preview, never the value.
-- **It asks before it guesses.** A capture backed by a provider prefix, a keyword (`password=`,
-  `--token x`, `密码：…`), or a flag is applied silently. One backed only by *shape* — a long
-  random-looking run with no keyword near it — shows a dialog first, listing what it found, how long
-  it is, and its fingerprint, and your text is not touched until you answer. Declining leaves the
-  text exactly as you typed it and is remembered for the session, so the same token does not ask
-  twice. `--sec-confirm-guess=false` restores the older always-capture behaviour. Where there is no
-  dialog to answer with (`pi --print`), a shape-only match is left alone rather than applied
-  unattended.
-- **Chinese prompts work.** 密码 / 口令 / 密钥 / 令牌 / 私钥 are recognised with the forms they actually
-  take in a sentence (是, 为, 设为, 改为, and the full-width colon).
-- **Import from a file.** `/sec add-from-file` reads a `.env` you name, lists what it found, and adds
-  the ones you tick. It shows variable *names* only, hides what does not look like a secret (`TAB`
-  reveals everything), and reads nothing until you type a path. Your file is never written to.
-- **File reads are masked too.** `read`, `grep`, `find` and `ls` output has credential shapes masked
-  by default (`--sec-file-reads=false` to opt out).
-- **Session-scoped.** Values live in memory, keyed to one session file. They survive `/reload` and
-  are gone on `/new`, `/fork`, `/resume` and exit. `/sec off` clears them immediately, and asks first.
-- **Autocomplete.** Typing the ref prefix in the editor completes from the vault — names only, never
-  values.
-- **Model-facing list.** `sec_list` tells the model which names exist, with the length. No part of a
-  value is included — the masked preview you see in `/sec list` is for humans only, because the
-  tool's output is sent to the provider and a head-and-tail slice is still part of the secret. There
-  is no reveal tool, and there never will be one.
-
-## `/sec`
-
-With no arguments it opens a menu, so you never have to remember a subcommand:
-
-```
-─ pi-secret — this session only ──────────────────────────────
-
-  ON · refs expand · output scrubbed · 2 secrets this session
-
-  ❯ gh_pat                    ghp_A1b2…Q7R8 · len 40 · paste · 2m ago
-    db_url                    sha256:a1b2c3d4 · len 41 · prompt · 1h ago
-
-    Add a secret…                                              a
-    Add from a file…                                           f
-    Turn pi-secret off (clears these secrets)                  t
-
- ↑/↓ move · enter select · a/f/t shortcuts · esc close
+```sh
+npm install
+npm run build        # dist/cli/main.js — the `secretman` bin
+npm link             # optional: put `secretman` on PATH
+pi install /absolute/path/to/pi-secret
 ```
 
-Enter on a secret opens what you can do with it:
+- `package.json` → `pi.extensions` is `./src/extension/index.ts`, so pi loads the extension from TypeScript source.
+- Load the extension for a single run without installing: `pi -e npm:pi-secret`.
 
-| Row | Key | What it does |
-|---|---|---|
-| Copy value to clipboard | `c` | The only way to see the value. Clipboard only — never the editor line. |
-| Rename… | `r` | Validated before anything moves. |
-| Remove from this session | `d` | Asks for confirmation first. |
-| Back | `esc` | |
+## Usage
 
-The argument form works everywhere, including headless sessions:
+### CLI
 
-| Form | Effect |
+```text
+secretman init
+secretman add NAME [--env VAR]
+secretman list [--json]
+secretman run [--env NAME[=VAR]]... [--inherit-env] -- CMD [ARG...]
+secretman get NAME
+secretman help
+secretman --version
+```
+
+`init` creates the vault and keyfile, prints the vault path, and refuses a second `init` (there is no `--force`).
+
+`add` reads the value from stdin, or from a no-echo prompt when stdin is a terminal. There is no `--value`, so the value never enters argv or shell history. A name matches `^[a-z][a-z0-9_-]{0,63}$`. A value is rejected if it is empty, over 64 KiB, contains whitespace or a newline, or duplicates an existing name or value. `--env VAR` records the variable name `run` should use by default. Output is name, surrogate, weak flag and byte length.
+
+`list` prints `NAME SURROGATE WEAK ENV RETIRED CREATED`; `--json` prints an array of `{name, surrogate, weak, env, created_at, retired_count}`. Neither form has a value field. `RETIRED` counts old values kept so they stay masked.
+
+`run` is the only command that hands a value to a process. The value travels in the child's environment, never in argv. `--env NAME` uses the secret's stored env name, or `NAME` uppercased; `--env NAME=VAR` names the variable explicitly and may be repeated. Without `--inherit-env` the child gets only `PATH`, `HOME`, `LANG`, `TZ` and `TERM`. Stdin is inherited. The child's stdout and stderr are masked as they stream, including the derived base64, hex, URI and JSON forms of a value. The exit status is the child's, or `128 + N` when it dies from signal `N`. A surrogate-shaped argument that the vault does not own is refused before spawning, with a nearest-name hint.
+
+`get NAME` refuses with exit 1: values are not printed, use `run --env`.
+
+`help` and `--version` take no arguments. Exit codes: `0` success, `1` refusal or failure, `2` malformed invocation. Options end at `--`.
+
+### A session
+
+Capture, with the value typed once and never echoed:
+
+```console
+$ secretman add demo-token --env DEMO_TOKEN
+Value for demo-token:
+name: demo-token
+surrogate: sec_mwat1n9ytnde36wz9fw2wjp2hq
+weak: no
+length: 29
+```
+
+The agent uses the surrogate. The shell receives the real value; the transcript and the result keep the surrogate:
+
+```text
+> renew the staging certificate with the API token
+
+bash  curl -sS -H "Authorization: Bearer sec_mwat1n9ytnde36wz9fw2wjp2hq" https://api.example.test/v1/renew
+      {"renewed":true}
+
+bash  sh -c 'printf "sent=%s\n" sec_mwat1n9ytnde36wz9fw2wjp2hq'
+      sent=sec_mwat1n9ytnde36wz9fw2wjp2hq
+```
+
+From a terminal, `run` delivers the value the same way:
+
+```console
+$ secretman run --env demo-token -- sh -c 'printf "token=%s\n" "$DEMO_TOKEN"'
+token=sec_mwat1n9ytnde36wz9fw2wjp2hq
+```
+
+### How the extension behaves
+
+The `bash` tool is replaced through pi's own bash definition, with a spawn hook. The command that is displayed and persisted keeps the surrogate; only the command string handed to the shell is rewritten. A value must match `[A-Za-z0-9._+/=:@%,-]+` to be substituted literally; a value with quotes, `$`, a backslash or whitespace is refused, and the error points at `secretman run --env`. A surrogate-shaped token that is not in the vault is refused with a nearest-name hint. The replacement is built with the user's `shellPath` and `shellCommandPrefix` settings, as pi builds its own, so shell aliases and setup prefixes keep working.
+
+The child's output is masked where pi reads it: the one stream that pi accumulates, truncates, spills to a temp file and renders from. The truncated window, the spill file and every streaming update are therefore written from masked text from the first byte, and a truncation can only ever cut a stand-in. (`tool_result` still rewrites a spill file in place; it is the net for any other producer of one.)
+
+The bash child's `PATH` starts with `<vault>/.bin`, which holds a generated `secretman` shim, so the agent can run `secretman list` inside the same bash tool.
+
+Write-class tools (`write`, `edit`, `multiedit`, `apply_patch`, `create`) only ever get the outbound direction: values in their input are replaced with surrogates, and no path turns a surrogate back into a value. A whole-file write over a file that currently holds a vaulted value is blocked, because it would replace the real value with its stand-in and lose it. An `edit` whose `oldText` contains a stand-in that the target file does not contain is blocked for the same reason, and a result that wrote a stand-in gets a notice appended. Every other tool (`read`, `grep`, MCP, another extension's) gets the outbound direction too, in place on its input; nothing but `bash` ever expands a stand-in.
+
+`tool_result` masks text blocks, `details` and `structuredContent`, and rewrites pi's truncated-output spill file in place; if that fails it deletes the spill file and keeps the path so the model does not chase it. pi's `grep` cuts a long match line at 500 characters, which can split a value; the hook drops the end of such a line. `before_provider_request` masks the entire outgoing payload, skipping image and binary parts by their `type` (never by a key name, so a tool's `{ data: "…" }` is masked like any other text). `input` masks what the user types before it enters the conversation, and `message_end` masks the message pi persists.
+
+`!` commands get the same two directions. A stand-in typed after `!` is expanded for the shell, so the user never needs the value there, and the output stream is masked at the source. pi records the command exactly as typed, with no hook to rewrite it: a real value typed into a `!` command is on disk as typed (it is masked on the wire like everything else). Type a stand-in, or run `secretman run --env` in a terminal.
+
+The extension opens the vault read-only on every call and never holds a writer. The snapshot is cached on the vault and keyfile `(mtime, size)`; a generation change rebuilds the engine. A `secretman add` in a terminal during a session is therefore masked from the next hook call, with no restart. A missing vault is treated as an empty set.
+
+Failing closed means withholding, not throwing. pi's runner catches an error thrown from `tool_result`, `before_provider_request`, `message_end` or `input` and carries on with the unmodified data, so on a corrupt vault or a wrong keyfile those hooks never throw: the tool result is replaced by a withheld notice and its spill file removed, the provider request by one that every API rejects (the turn fails with a provider error), the input is handled so no run starts, the message by withheld text, and the user is told once why. Where pi does propagate a hook error, a refusal is still an exception and nothing runs: `tool_call` (every tool), `user_bash`, and the bash `spawnHook`, which runs inside the tool's own `execute`.
+
+`secret_list` returns tab-separated `name`, `env`, `weak`, `surrogate`, or `No secrets in the vault.` It excludes retained tombstones. It is the only place a surrogate is shown to the model deliberately.
+
+## Configuration
+
+The vault home is resolved in this order:
+
+1. `SECRETMAN_HOME`, when set and non-empty
+2. `$XDG_DATA_HOME/secretman`, when `XDG_DATA_HOME` is set
+3. `$HOME/.local/share/secretman`
+
+| Path | Contents |
 |---|---|
-| `/sec add <name>` | Masked prompt, then store. This session only. |
-| `/sec add-from-file [path]` | Pick a `.env` (or pass a path), tick the variables to add. |
-| `/sec list` | Name, masked preview, length, source and age, one per line. |
-| `/sec rename <old> <new>` | Rename, or `/sec remove <name>` to forget it. |
-| `/sec restore <name>` | Copy the value to the clipboard. |
-| `/sec off` / `/sec on` | Stop or resume. `off` clears this session's values, after a confirmation. |
-| `--sec-file-reads=false` | The one switch that stops masking of file reads (`read`, `grep`, `find`, `ls`). |
+| `vault.smc` | AES-256-GCM container, mode 0600 |
+| `key` | 32-byte keyfile, mode 0600 |
+| `vault.lock` | short-lived writer lock (pid and timestamp) |
+| `.bin/secretman` | shim placed on bash children's `PATH` |
 
-`/sec off` is a **hard off**: capture, ref expansion, the vault AND output scrubbing all stop, and the
-tool says so — both in the confirmation, before anything changes, and in the notification after. With the
-switch off, a credential in tool output reaches the provider; nothing marks it, and nothing will tell you
-it was there. `--sec-file-reads=false` is the narrower switch: it stops masking of `read`/`grep`/`find`/`ls`
-only. The guarantee everyone relies on is the default state — the switch is on, and you have to turn it off.
+The directory must be mode 0700 and the files 0600. `init` sets that up, and repairs a root that already exists with group or other access (`mkdir -p` under a `002` umask gives 0775) — it tightens the mode, never widens it, and leaves a symlinked root alone. Every other command refuses a root, vault or keyfile that is too open rather than using it, and the error names the `chmod` to run. The vault root is also refused when it is inside a git work tree (a `.git` directory or a `.git` file anywhere above it). There is no config file and no setting for the location.
 
-## How it works
+The container is `SMC1`, version 1, with a per-file salt. The KEK is HKDF-SHA256 of the keyfile with that salt and the info string `secretman-kek-v1`; a random 32-byte DEK is generated per write and wrapped by the KEK; the data is encrypted with the DEK. All encryption is AES-256-GCM, with the header and the wrapped DEK bound as associated data. Writes take the lock, write a temporary file, fsync and rename. Only the CLI writes the vault; the extension cannot leave it half-written.
 
-Three ideas, and the interesting one is the third:
+## Security model
 
-1. **A vault, in memory only.** Never written to the session JSONL, custom entries, tool `details`,
-   logs or temp files. Keyed by session file, so `/reload` keeps it and `/new` does not.
-2. **A reference the model can read but not resolve.** The model writes the ref; that text is what
-   gets persisted, so every transcript, export and resume carries the ref.
-3. **Expansion at the last moment.** For a bash call, the ref is rewritten to a per-call environment
-   variable that exists only in that child process.
+Covered: what the model reads, what pi persists as the session, and every provider request that fires `before_provider_request`. Real values in tool output, result details, spill files, user input, assistant messages and provider payloads are replaced with the surrogate, and the keyfile bytes (raw and encoded) become `[redacted:keyfile]`. Non-weak values also match their base64 (standard and URL-safe, padded and unpadded, at three byte offsets), hex, percent-encoded and JSON-escaped forms, and the replacement is the same encoding of the surrogate, so an encoded copy still decodes to a stand-in. Old values retained on a record remain outbound needles, so they stay masked.
 
-Every **outbound** surface is then scrubbed as a backstop: `tool_result`, `context` and
-`before_provider_request`, plus pi's truncated-output snapshots (a bash result pi spills to a file and
-hands the model a path to — it reaches the endpoint one turn later, through the model's own `read`).
+The CLI is a second net: `add` never takes a value in argv, `list` has no value field, `get` refuses, and `run` delivers a value only through a child's environment. Internally a value is a `RealValue` whose `toString`, `toJSON` and inspect output are `[redacted]`; only an explicit `reveal()` returns the bytes, and the call sites are the audit surface.
 
-Inbound is deliberately untouched. `message_end` and `session_compact` are not hooked: a message or a
-compaction summary the model wrote is persisted verbatim, because the guarantee is about the bytes
-that leave the machine, not about the bytes on disk. The canary suite pins both halves.
+Not covered, each a real limit:
 
-*Why it is built this way* — and what each layer is actually load-bearing for — is in
-[`docs/superpowers/specs/2026-09-12-pi-secret-design.md`](docs/superpowers/specs/2026-09-12-pi-secret-design.md).
+- The process that receives the value can leak it. `curl -v`, a heredoc, `tee`, `git commit`, a webhook or a publish command all get the real bytes; the swap does not inspect intent. Only whole values (and their listed encodings) are needles: output that splits, reverses or re-encodes a value character by character is not recognised.
+- The text of a `!` command is recorded as typed (see above). Its output is masked; its command is what the user typed.
+- Coverage is per pi process. A second pi without the extension, another editor or terminal, another extension's exec-like tool, and any model call that does not fire `before_provider_request` are outside it. Compaction and branch summary are in that last group: pi 1.6.1 and 1.8.0 build those requests without the hook, and they carry the conversation as prompt text. They are safe only because the conversation holds surrogates — every message passes `input`, `tool_result` and `message_end` before it can reach history, and pi persists the content those hooks return rather than the raw tool output (verified: a value printed by `bash` appears in the session log only as its surrogate). Cache-warming refreshes do fire the hook on 1.8.0.
+- Only vaulted values are masked. `cat .env`, `env`, `gh auth token` and similar pass through untouched unless the value is in the vault.
+- A tool that cuts a line in the middle can leave a prefix of a value. pi's `grep` is handled; another tool's own truncation (an MCP server's) is not known to the hook.
+- At-rest encryption protects a `vault.smc` that leaks on its own (a backup, dotfile sync, a stray read into a transcript). The keyfile sits beside it, so it does not protect against a same-user process; swap and core dumps can hold values.
+- Multi-line values cannot be vaulted: whitespace and newlines are rejected at `add`, so a PEM private key does not fit.
+- A token that no longer has the `sec_` + 26-character shape (for example one truncated below 26 characters) is not recognized and passes through as text.
+- Image and binary payloads are skipped by their `type`, because rewriting base64 image data corrupts it.
+- Weak values are allowed but flagged: a value shorter than 16 characters or below 90 bits of estimated entropy is marked `weak`, matched only when non-alphanumeric characters (or the string ends) sit on both sides, and given no derived encodings. `postgres` is masked as a standalone word, not inside `mypostgresdb`. The surrogate itself is always matched exactly.
 
-## Security model — read this
+## Update and remove
 
-**Defending against:** an endpoint that *records* what you send it. A reseller, a random
-OpenAI-compatible proxy, a gateway with retention, a human reading logs. The token must not be in the
-bytes that leave the machine, nor in the transcript that would reveal it on a later turn.
+```sh
+pi update --extensions
+pi remove npm:pi-secret
+pi config
+npm uninstall -g pi-secret
+```
 
-**The boundary is the request, not the disk.** pi-secret masks what it hands the provider and does
-not touch what came back. Nothing the model authors — assistant text, tool-call arguments, a
-compaction summary — is rewritten before it is stored, so your transcript is exactly the conversation
-you had. The price is explicit: if a value ever reaches the model, its echo is your problem again, not
-pi-secret's. The outbound net still applies to that echo on the next turn, so it cannot travel.
+Removing the package does not delete the vault. Delete the vault home yourself; deleting `key` makes `vault.smc` unreadable.
 
-**Not defending against:** an endpoint that *actively attacks* you by steering the model to
-exfiltrate. That is not solvable at this layer, and pretending otherwise would be worse than saying
-so:
+## Compatibility
 
-- `bash` gives the model your user's full read access — `~/.aws/credentials`, `~/.ssh`,
-  `~/.pi/agent/auth.json`, any `.env` in the repo.
-- A ref is a capability handle. Whoever can direct the model can spend it, and can reconstruct a
-  value with shell slicing (`printf '%s' "$VAR" | cut -c1-8`), because masking matches whole known
-  values.
-- Values are delivered through the child's environment, which is readable at `/proc/<pid>/environ`
-  by anything running as you, for as long as the command runs.
-- pi ships no sandbox by design.
-
-For a hostile endpoint the answer is a sandbox boundary with egress substitution — see pi's
-`docs/containerization.md` (the `sbx` pattern). pi-secret complements that; it does not replace it.
-
-### What you are told, and when
-
-**pi-secret notifies you when it needs something from you, or when it failed to do its job.
-Everything else is in `/sec list`, the status line, the receipts, or the transcript.** The test
-applied to every message: if it ends with no verb you could perform, it is information, not a
-notice.
-
-You will be interrupted for:
-
-| | |
-|---|---|
-| a command writing a `{{sec:NAME}}` **reference** into a file | only you can materialise the value; that file would hold the literal text |
-| another extension owning `bash` | refs will not expand until you reorder loading or disable it |
-| a possible secret pi-secret left alone in your own text | shape-only match, no keyword: your call |
-| a scrub that could not run (fail-closed) | pi-secret could not do its job |
-| `/sec off` | it states the cost before it flips, because off means off |
-
-You will not be interrupted for a mask count, an adoption, a capture, or a write-back — those
-are the design working. The same information is durable and quieter: `/sec list` shows every
-entry with its **source** and age, the status line shows how many are active, and a capture is
-written to the transcript as a receipt entry (never sent to the model). The model's own copy is
-the one-line `[pi-secret]` note appended to a tool result it should know was rewritten.
-
-The trade, stated plainly: the old per-tool-call count is how the over-capture bug of
-2026-10-11 was noticed, by reading "masked 2 …" and asking why. That tripwire is now
-`/sec list`'s source column — an entry adopted from output where you did not expect one is
-visible there — plus the admission bar, which keeps a code identifier out of the vault in the
-first place.
-
-### Known gaps
-
-1. **Image and other binary content is never filtered.** pi hands the model a screenshot as base64;
-   rewriting that string is not masking, it is corruption, and a corrupted image is rejected by the
-   provider (`400 invalid_request` — measured 2026-10-10, where an AWS-key shape matched inside the
-   base64 and took the next request down with it). So binary payloads pass through byte-identical, and
-   pi-secret does not announce it on every image read — you are told once, here and in the model's
-   guide, rather than once per screenshot. **A secret visible inside a screenshot still reaches the
-   provider**, because redacting pixels needs OCR and this layer has none. Masking the prose around
-   an image still works.
-2. **Transformed secrets can escape masking.** `base64 | cut` in combination, hashing, or a slice
-   taken mid-encoding degrades to masked-up-to-the-wrap. Shape matching is hygiene, not a boundary.
-3. **`!` user-bash output is not captured** into the vault.
-4. **A child process's environment is readable by the same user** (above) — a file-descriptor
-   handoff would avoid it and needs spawn support from pi.
-5. **File imports are dotenv only** — no JSON/YAML/INI, and no `$VAR` interpolation: values are
-   stored exactly as written and flagged when they contain an unexpanded reference.
+- Node >= 22 (`engines`).
+- pi `@earendil-works/pi-coding-agent` 1.6.1 is the devDependency the unit tests run against; the hooks were re-traced and exercised on 1.8.0 (`docs/findings/pi-1.6.1-compaction-hook.md`). The peer range is `*`. `typebox` is also a peer dependency.
+- Tested on Linux. macOS and Windows are not tested.
+- `pi-secret` 0.5 and earlier (the `/sec` command, markers restored into every tool) are replaced by this design; see `CHANGELOG.md`.
 
 ## Development
 
 ```sh
-npm test             # unit, component and integration tests
-npm run typecheck    # tsc --noEmit
-npm run test:canary  # end-to-end: assert the outbound net, then sweep the filesystem
+npm install
+npm test              # vitest, 13 files / 147 tests
+npm run typecheck
+npm run build
+SECRETMAN_HOME=$(mktemp -d) node dist/cli/main.js init
+pi -e ./src/extension/index.ts
 ```
 
-The canary suite is the gate that matters: it drives real sessions and asserts on what actually
-leaves the machine, including the provider payload — pi-ai's real providers invoke `options.onPayload`
-and the faux provider does not, so the harness injects that callback itself. A separate sweep then
-greps every session, snapshot and temp file for the canary and fails the build on a hit.
+Use a throwaway `SECRETMAN_HOME` for manual checks; never point a test at a real vault.
 
 ## License
 
-MIT
+MIT.
