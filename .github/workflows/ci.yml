@@ -13,8 +13,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
+      # Before the tests: the /sec suite spawns the real `secretman` shim, which
+      # resolves dist/cli/main.js. Without it the shim falls back to
+      # src/cli/main.ts, which Node cannot run (its .js import specifiers do not
+      # resolve under strip-types). dist/ is also what `pi install` runs the CLI
+      # from and what npm ships.
+      - run: npm run build
       # The suite spawns real child processes through pi's own bash tool
       # definition; the canary file is the CLI end-to-end pass.
       - run: npm test
-      # dist/ is what `pi install` runs the CLI from (and what npm ships).
-      - run: npm run build
