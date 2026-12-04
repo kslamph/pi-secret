@@ -52,7 +52,7 @@ describe("round-trip", () => {
     expect(snapshot.records.length).toBe(1);
 
     const record = snapshot.records[0]!;
-    expect(record.name).toBe("github");
+    expect(record.name).toBe("GITHUB");
     expect(record.value.reveal()).toBe(VALUE);
     expect(record.usage.env).toBe("GH_TOKEN");
     expect(record.substitute.surrogate).toBe(added.substitute.surrogate);
@@ -84,6 +84,20 @@ describe("round-trip", () => {
     expect(() => openVault(paths)).toThrow(/Vault not found/);
     expect(existsSync(paths.vaultFile)).toBe(false);
     expect(existsSync(paths.keyFile)).toBe(false);
+  });
+});
+
+describe("names in any case", () => {
+  it("finds, rotates, renames and removes a secret by any case of its name", () => {
+    const paths = tempPaths();
+    const writer = openVaultWriter(paths);
+    writer.add({ name: "aws-key", value: RealValue.of(VALUE) });
+    expect(openVault(paths).byName("Aws-Key")?.name).toBe("AWS-KEY");
+    writer.rotate("aws-KEY", RealValue.of(`${VALUE}-next`));
+    writer.rename("AWS-key", "cloud_key");
+    expect(openVault(paths).byName("CLOUD_KEY")?.value.equals(RealValue.of(`${VALUE}-next`))).toBe(true);
+    writer.remove("Cloud_Key");
+    expect(openVault(paths).byName("cloud_key")).toBeUndefined();
   });
 });
 
@@ -160,7 +174,7 @@ describe("writer rules", () => {
       /already exists/,
     );
     expect(() => writer.add({ name: "two", value: RealValue.of(VALUE) })).toThrow(
-      /already stored as "one"/,
+      /already stored as "ONE"/,
     );
   });
 
@@ -239,7 +253,7 @@ describe("locking", () => {
       .snapshot()
       .records.map((record) => record.name)
       .sort();
-    expect(names).toEqual(["one", "two"]);
+    expect(names).toEqual(["ONE", "TWO"]);
   });
 
   it("breaks a stale lock whose pid is gone", () => {

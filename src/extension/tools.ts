@@ -61,10 +61,13 @@ export function ensureBinShim(paths: VaultPaths): string {
   const dir = join(paths.dir, ".bin");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
+  // pi loads this file from `src/extension/`, so the built CLI is
+  // `../../dist/cli/main.js`; `../cli/main.js` covers loading from `dist/`. The
+  // `.ts` fallback cannot run (its `.js` import specifiers do not resolve under
+  // strip-types) and is kept only so a missing build fails with a clear path.
   const here = fileURLToPath(new URL(".", import.meta.url));
-  const built = join(here, "..", "cli", "main.js");
-  const source = join(here, "..", "cli", "main.ts");
-  const entry = existsSync(built) ? built : source;
+  const candidates = [join(here, "..", "..", "dist", "cli", "main.js"), join(here, "..", "cli", "main.js")];
+  const entry = candidates.find((path) => existsSync(path)) ?? join(here, "..", "cli", "main.ts");
   const flags = entry.endsWith(".ts") ? " --experimental-strip-types" : "";
 
   const shim = join(dir, "secretman");

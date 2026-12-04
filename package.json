@@ -1,6 +1,6 @@
 {
   "name": "pi-secret",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Vaulted secrets for pi: the agent uses a surrogate, the real value is swapped in only for the process that needs it.",
   "type": "module",
   "license": "MIT",
@@ -50,6 +50,7 @@
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
     "typebox": "*"
   },
   "devDependencies": {

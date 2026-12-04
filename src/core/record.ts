@@ -17,7 +17,14 @@ import {
   type SubstituteMode,
 } from "./types.js";
 
-const NAME_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+/**
+ * Letters, digits, `_` and `-`, a letter first (a leading `-` would read as a
+ * CLI flag). Names are case-insensitive: stored uppercase, matched in any case,
+ * so `aws-key` and `AWS-KEY` are one secret. Tombstones use `@`, which no name
+ * can contain, so they can never collide with one.
+ */
+export const NAME_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+export const NAME_RULE = "letters, digits, _ and -, starting with a letter, 64 at most";
 const MAX_VALUE_BYTES = 64 * 1024;
 const MAX_RETIRED = 8;
 const ID_LENGTH = 26;
@@ -37,8 +44,19 @@ export interface SerializedRecord {
 
 export function validateName(name: string): void {
   if (!NAME_RE.test(name)) {
-    throw new Error("Invalid secret name: expected ^[a-z][a-z0-9_-]{0,63}$");
+    throw new Error(`Invalid secret name: ${NAME_RULE}`);
   }
+}
+
+/** The stored form of a name: validated, uppercase. */
+export function normalizeName(name: string): string {
+  validateName(name);
+  return name.toUpperCase();
+}
+
+/** Name equality, ignoring case. Tombstone `@` names only ever match themselves. */
+export function sameName(a: string, b: string): boolean {
+  return a.toUpperCase() === b.toUpperCase();
 }
 
 /**
@@ -87,13 +105,13 @@ export function makeRecord(
   input: AddSecretInput,
   existing: readonly SecretRecord[],
 ): SecretRecord {
-  validateName(input.name);
+  const name = normalizeName(input.name);
 
   const { weak } = assertUsableValue(input.value);
   assertValueUnused(input.value, existing);
 
-  if (existing.some((record) => record.name === input.name)) {
-    throw new Error(`Secret name "${input.name}" already exists`);
+  if (existing.some((record) => sameName(record.name, name))) {
+    throw new Error(`Secret name "${name}" already exists`);
   }
 
   const mode: SubstituteMode = input.mode ?? "synthetic";
@@ -103,7 +121,7 @@ export function makeRecord(
 
   return {
     id: randomId(),
-    name: input.name,
+    name,
     kind: "opaque",
     value: input.value,
     retired: [],
@@ -195,7 +213,10 @@ export function deserializeRecord(input: unknown): SecretRecord {
 
   return {
     id: raw.id,
-    name: raw.name,
+    // Names are stored uppercase; a vault written before that rule is read
+    // uppercase too, and persisted that way on its next write. Tombstones keep
+    // their `@retired:<id>` name as written.
+    name: raw.name.startsWith("@") ? raw.name : raw.name.toUpperCase(),
     kind: "opaque",
     value: decode(raw.value),
     retired: (raw.retired as string[]).map(decode),

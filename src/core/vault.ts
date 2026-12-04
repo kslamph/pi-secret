@@ -41,6 +41,8 @@ import {
   assertValueUnused,
   deserializeRecord,
   makeRecord,
+  normalizeName,
+  sameName,
   serializeRecord,
   validateName,
 } from "./record.js";
@@ -480,7 +482,7 @@ class ReadOnlyVault implements Vault {
   }
 
   byName(name: string): SecretRecord | undefined {
-    return this.snapshot().records.find((record) => record.name === name);
+    return this.snapshot().records.find((record) => sameName(record.name, name));
   }
 
   hasValue(value: RealValue): boolean {
@@ -541,7 +543,7 @@ class FileVaultWriter extends ReadOnlyVault implements VaultWriter {
 
   remove(name: string, opts?: { readonly purge?: boolean }): void {
     this.#mutate((state) => {
-      const index = state.records.findIndex((record) => record.name === name);
+      const index = state.records.findIndex((record) => sameName(record.name, name));
       if (index < 0) throw new Error(`No secret named "${name}"`);
       const record = state.records[index]!;
       const records = state.records.filter((_, i) => i !== index);
@@ -553,7 +555,7 @@ class FileVaultWriter extends ReadOnlyVault implements VaultWriter {
 
   rotate(name: string, value: RealValue): void {
     this.#mutate((state) => {
-      const index = state.records.findIndex((record) => record.name === name);
+      const index = state.records.findIndex((record) => sameName(record.name, name));
       if (index < 0) throw new Error(`No secret named "${name}"`);
       const record = state.records[index]!;
 
@@ -574,15 +576,15 @@ class FileVaultWriter extends ReadOnlyVault implements VaultWriter {
   }
 
   rename(oldName: string, newName: string): void {
-    validateName(newName);
+    const name = normalizeName(newName);
     this.#mutate((state) => {
-      const index = state.records.findIndex((record) => record.name === oldName);
+      const index = state.records.findIndex((record) => sameName(record.name, oldName));
       if (index < 0) throw new Error(`No secret named "${oldName}"`);
-      if (state.records.some((record, i) => i !== index && record.name === newName)) {
-        throw new Error(`Secret name "${newName}" already exists`);
+      if (state.records.some((record, i) => i !== index && sameName(record.name, name))) {
+        throw new Error(`Secret name "${name}" already exists`);
       }
       const records = [...state.records];
-      records[index] = { ...state.records[index]!, name: newName };
+      records[index] = { ...state.records[index]!, name };
       return { state: { ...state, records }, result: undefined };
     });
   }

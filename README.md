@@ -10,7 +10,8 @@ Nothing is guessed. Only values the vault holds (and its keyfile) are masked; th
 
 | Surface | Name | What it does |
 |---|---|---|
-| pi extension | `src/extension/index.ts` | read-only vault handle; registers the hooks and the `secret_list` tool |
+| pi extension | `src/extension/index.ts` | read-only vault handle; registers the hooks, the `secret_list` tool and `/sec` |
+| command | `/sec` | wizard with no arguments; `list`, `save NAME` (masked dialog), `save NAME --from-env VAR`, `help` |
 | pi tool | `bash` (replacement) | swaps surrogates for values in the spawned command, keeps the surrogate in the transcript, masks the child's output where pi reads it |
 | pi tool | `secret_list` | name, env, weak flag and surrogate per secret; never a value |
 | hook | `session_start` | registers `bash` and `secret_list`; warns when another extension already owns `bash` |
@@ -21,7 +22,7 @@ Nothing is guessed. Only values the vault holds (and its keyfile) are masked; th
 | hook | `user_bash` | expands a stand-in typed in a `!` command for the shell; masks its output stream |
 | CLI | `secretman` | `init`, `add`, `list`, `run`, `get`, `help`, `--version` |
 
-No slash commands, no shortcuts, no settings keys.
+No shortcuts, no settings keys.
 
 ## Install
 
@@ -63,7 +64,7 @@ secretman --version
 
 `init` creates the vault and keyfile, prints the vault path, and refuses a second `init` (there is no `--force`).
 
-`add` reads the value from stdin, or from a no-echo prompt when stdin is a terminal. There is no `--value`, so the value never enters argv or shell history. A name matches `^[a-z][a-z0-9_-]{0,63}$`. A value is rejected if it is empty, over 64 KiB, contains whitespace or a newline, or duplicates an existing name or value. `--env VAR` records the variable name `run` should use by default. Output is name, surrogate, weak flag and byte length.
+`add` reads the value from stdin, or from a no-echo prompt when stdin is a terminal. There is no `--value`, so the value never enters argv or shell history. A name is letters, digits, `_` and `-`, starting with a letter, 64 at most (`^[A-Za-z][A-Za-z0-9_-]{0,63}$`). Names are case-insensitive: they are stored uppercase and matched in any case, so `aws-key` and `AWS-KEY` are the same secret, and a name that differs from an existing one only by case is refused. A vault written with lowercase names is read uppercase and saved that way on its next write. A value is rejected if it is empty, over 64 KiB, contains whitespace or a newline, or duplicates an existing name or value. `--env VAR` records the variable name `run` should use by default. Output is name, surrogate, weak flag and byte length.
 
 `list` prints `NAME SURROGATE WEAK ENV RETIRED CREATED`; `--json` prints an array of `{name, surrogate, weak, env, created_at, retired_count}`. Neither form has a value field. `RETIRED` counts old values kept so they stay masked.
 
@@ -72,6 +73,24 @@ secretman --version
 `get NAME` refuses with exit 1: values are not printed, use `run --env`.
 
 `help` and `--version` take no arguments. Exit codes: `0` success, `1` refusal or failure, `2` malformed invocation. Options end at `--`.
+
+### In pi: `/sec`
+
+```text
+/sec                                       wizard: ↑↓ move, Enter select, Esc back
+/sec list                                  NAME ENV WEAK SURROGATE, never a value
+/sec save NAME                             value typed or pasted into a masked dialog
+/sec save NAME --from-env SRC              value read from $SRC in pi's environment
+/sec help
+```
+
+Those are the only two ways a value gets in: the masked dialog, or an environment variable of the pi process. A value is never a command argument, because pi keeps every submitted line in the editor's ↑ history and shows it on screen while it is typed. `/sec save NAME VALUE` is refused, and nothing is saved.
+
+The wizard asks for a name (re-asked when invalid or taken), the source (dialog, or an env variable chosen from a list of credential-looking variable names, or typed), then the value. After a save it offers to insert the surrogate into the prompt. Its list view inserts the surrogate of the selected secret. The masked dialog shows bullets and a length; Esc or Ctrl+C cancels and saves nothing.
+
+A value imported with `--from-env SRC` is stored with `SRC` as its env name, so `secretman run --env NAME -- CMD` hands it back as `$SRC`; a typed value stores none, and `run` uses `NAME` uppercased.
+
+A save runs `secretman add NAME` as a child process with the value on stdin (and `secretman init` first when there is no vault yet), so the vault is the one every terminal and agent on the machine uses: `secretman run --env NAME -- CMD` works outside pi straight away. The CLI's validation and refusals (duplicate name or value, whitespace, size) are reported as they are. `/sec` is a pi command: it does not fire `input` and never becomes a message, so the model sees none of it. The masked dialog needs the interactive TUI; in print and RPC mode use `--from-env`.
 
 ### A session
 
@@ -185,7 +204,7 @@ Removing the package does not delete the vault. Delete the vault home yourself; 
 
 ```sh
 npm install
-npm test              # vitest, 13 files / 147 tests
+npm test              # vitest, 14 files / 173 tests
 npm run typecheck
 npm run build
 SECRETMAN_HOME=$(mktemp -d) node dist/cli/main.js init

@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.7.0] - 2026-12-04
+
+- **`/sec` command.** With no arguments, a wizard (↑↓ Enter Esc): save a
+  secret, list secrets and insert a surrogate into the prompt, help. Directly:
+  `/sec list`, `/sec save NAME` (masked dialog), `/sec save NAME --from-env
+  SRC` (value from pi's environment, delivered back by `run` as `$SRC`). A value on the
+  command line is refused and nothing is saved: pi keeps submitted lines in ↑
+  history. A save spawns `secretman add` with the value on stdin (and `init`
+  when there is no vault), so the CLI stays the only writer and the secret is
+  usable from any terminal or agent.
+- **Fix: the `secretman` shim on a bash child's `PATH` could not start.**
+  Loaded from `src/extension/` (as `pi.extensions` points), it looked for
+  `src/cli/main.js`, which never exists, and fell back to `src/cli/main.ts`,
+  which Node cannot run (its `.js` import specifiers do not resolve under
+  strip-types). It now uses `dist/cli/main.js`. The 0.6.1 note below that the
+  shim "fell back to" the source was wrong: that fallback never worked.
+- The model-facing guide now points users at `/sec save` instead of a
+  terminal.
+- **Names are case-insensitive and may use uppercase.** Letters, digits, `_`
+  and `-`, starting with a letter. Stored uppercase and matched in any case
+  (`add`, `run --env`, `/sec`), so `aws-key` and `AWS-KEY` are one secret and
+  a case-only duplicate is refused. Existing lowercase names read as uppercase
+  and are saved that way on the next write.
+- `@earendil-works/pi-tui` is a `*` peer dependency (the masked dialog).
+
 ## [0.6.1] - 2026-12-01
 
 - The npm tarball ships `dist/` again. 0.6.0 was published without it, so the

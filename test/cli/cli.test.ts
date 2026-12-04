@@ -149,7 +149,7 @@ describe("add", () => {
 
     h.input(STRONG + "\n");
     expect(await runCli(["add", "github", "--env", "GH_TOKEN"], h.io)).toBe(0);
-    expect(h.out()).toContain("name: github");
+    expect(h.out()).toContain("name: GITHUB");
     expect(h.out()).toMatch(/surrogate: sec_[0-9a-hjkmnp-tv-z]{26}/);
     expect(h.out()).toContain("weak: no");
     expect(h.out()).toContain(`length: ${STRONG.length}`);
@@ -208,7 +208,7 @@ describe("list", () => {
     h.clear();
 
     expect(await runCli(["list"], h.io)).toBe(0);
-    expect(h.out()).toContain("github");
+    expect(h.out()).toContain("GITHUB");
     expect(h.out()).toContain("GH_TOKEN");
     expect(h.out()).toContain("SURROGATE");
     assertNoValue(h.out(), STRONG);
@@ -223,7 +223,7 @@ describe("list", () => {
     const rows = JSON.parse(h.out()) as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      name: "github",
+      name: "GITHUB",
       weak: false,
       env: "GH_TOKEN",
       retired_count: 0,

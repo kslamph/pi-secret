@@ -186,7 +186,7 @@ describe("bash: the only inbound path", () => {
 
     await expect(
       bashTool(f).execute("call-3", { command: `printf %s ${mangled}` }, undefined, undefined, ctxOf(dir)),
-    ).rejects.toThrow(/did you mean "gh_pat"/);
+    ).rejects.toThrow(/did you mean "GH_PAT"/);
   });
 
   it("puts the secretman shim on the child's PATH", async () => {
@@ -456,7 +456,7 @@ describe("secret_list", () => {
       expect(text).not.toContain(value);
       expect(text).not.toContain(value.slice(0, 8));
     }
-    expect(text).toContain("gh_pat");
+    expect(text).toContain("GH_PAT");
     expect(text).toContain("GH_TOKEN");
   });
 });
@@ -495,7 +495,7 @@ describe("`!` user bash", () => {
 
     await expect(
       operationsOf(f, `printf %s ${mangled}`).exec(`printf %s ${mangled}`, dir, { onData: (chunk) => ran.push(chunk) }),
-    ).rejects.toThrow(/did you mean "gh_pat"/);
+    ).rejects.toThrow(/did you mean "GH_PAT"/);
     expect(ran).toHaveLength(0);
   });
 });

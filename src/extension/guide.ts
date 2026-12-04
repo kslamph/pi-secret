@@ -20,7 +20,7 @@ export const GUIDE = [
   "2. Never write a credential into a file yourself: the file would only ever receive the stand-in. If a file must hold the real value, the user runs `secretman run --env NAME -- <command>`.",
   "3. Never copy a stand-in into a file, a message, a URL or another tool's arguments to be turned back into a value; nothing reverses it.",
   "4. On an auth failure, first check whether you altered the credential string; do not retry the same command.",
-  "Never ask the user to paste a secret. Ask them to run `secretman add` in a terminal.",
+  "Never ask the user to paste a secret into the chat. Ask them to run `/sec save NAME` (a masked dialog) or `/sec save NAME --from-env VAR`.",
 ].join("\n");
 
 const parameters = Type.Object({});

@@ -12,6 +12,7 @@ import { defaultPaths } from "../core/config.js";
 import { createTransform } from "../core/engine/transform.js";
 import type { HookDeps, TextTransform, Vault, VaultPaths } from "../core/types.js";
 import { openVaultIfPresent } from "../core/vault.js";
+import { registerSecCommand } from "./commands.js";
 import { registerHooks } from "./hooks.js";
 
 function emptyVault(paths: VaultPaths): Vault {
@@ -45,4 +46,5 @@ export default function secretmanExtension(pi: ExtensionAPI): void {
 
   const deps: HookDeps = { vault, transform, paths };
   registerHooks(pi, deps);
+  registerSecCommand(pi, deps);
 }
